@@ -4,7 +4,11 @@ import com.example.kairo.data.local.CalendarProviderDataSource
 import com.example.kairo.data.remote.ICalDataSource
 import com.example.kairo.data.PreferencesManager
 import com.example.kairo.domain.model.CalendarEvent
+import com.example.kairo.domain.model.isAssignmentOrDeadline
 import com.example.kairo.domain.repository.ScheduleRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 
 class ScheduleRepositoryImpl(
@@ -23,9 +27,16 @@ class ScheduleRepositoryImpl(
         val workLocation = preferencesManager.workLocationFlow.firstOrNull() ?: ""
         val collegeLocation = preferencesManager.collegeLocationFlow.firstOrNull() ?: ""
         
-        fun resolveEventLocation(rawLoc: String?, defaultLocSetting: String): String? {
+        val workTitle = Regex("""\b(work|shift|roster)\b""", RegexOption.IGNORE_CASE)
+        val collegeTitle = Regex("""\b(lecture|lec|tutorial|tute|lab|seminar)\b""", RegexOption.IGNORE_CASE)
+
+        /**
+         * [savedOverride]: a saved location that wins over whatever the event says, e.g. a roster's
+         * "12345 - Suburb" store code isn't something TfNSW can route to.
+         */
+        fun resolveEventLocation(rawLoc: String?, defaultLocSetting: String, savedOverride: String = ""): String? {
             val trimmed = rawLoc?.trim()
-            if (trimmed.isNullOrBlank()) return defaultLocSetting.ifBlank { null }
+            if (trimmed.isNullOrBlank()) return savedOverride.ifBlank { defaultLocSetting }.ifBlank { null }
             if (trimmed.contains("Microsoft Teams Meeting", ignoreCase = true) ||
                 trimmed.contains("Teams Meeting", ignoreCase = true) ||
                 trimmed.equals("Teams", ignoreCase = true)) {
@@ -34,45 +45,53 @@ class ScheduleRepositoryImpl(
             if (trimmed.equals("Home", ignoreCase = true)) return homeLocation.ifBlank { trimmed }
             if (trimmed.equals("Work", ignoreCase = true)) return workLocation.ifBlank { trimmed }
             if (trimmed.equals("College", ignoreCase = true) || trimmed.equals("Campus", ignoreCase = true)) return collegeLocation.ifBlank { trimmed }
-            
+            if (savedOverride.isNotBlank()) return savedOverride
+
             // Keep the specific original address if present
             return trimmed
         }
 
-        val rawWorkEvents = if (workUrl.isNotBlank()) iCalDataSource.fetchEvents(workUrl) else emptyList()
-        val rawCollegeEvents = if (collegeUrl.isNotBlank()) iCalDataSource.fetchEvents(collegeUrl) else emptyList()
-        val rawPersonalEvents = if (personalUrl.isNotBlank()) iCalDataSource.fetchEvents(personalUrl) else emptyList()
+        // Events from your own calendars: use saved Work/College when the title says it's a shift or class.
+        fun keywordOverride(title: String): String = when {
+            workTitle.containsMatchIn(title) -> workLocation
+            collegeTitle.containsMatchIn(title) -> collegeLocation
+            else -> ""
+        }
+
+        // The three feeds are independent: fetch them at the same time, not one after another.
+        val (rawWorkEvents, rawCollegeEvents, rawPersonalEvents) = coroutineScope {
+            listOf(workUrl, collegeUrl, personalUrl)
+                .map { url -> async { if (url.isNotBlank()) iCalDataSource.fetchEvents(url) else emptyList() } }
+                .awaitAll()
+        }
         
         val workEvents = rawWorkEvents.map { 
-            it.copy(location = resolveEventLocation(it.location, workLocation))
+            it.copy(location = resolveEventLocation(it.location, workLocation, savedOverride = workLocation))
         }
         val collegeEvents = rawCollegeEvents.map {
-            it.copy(location = resolveEventLocation(it.location, collegeLocation))
+            it.copy(location = resolveEventLocation(it.location, collegeLocation, savedOverride = collegeLocation))
         }
         val personalEvents = rawPersonalEvents.map {
-            it.copy(location = resolveEventLocation(it.location, homeLocation))
+            it.copy(location = resolveEventLocation(it.location, homeLocation, keywordOverride(it.title)))
         }
         val mappedLocalEvents = localEvents.map {
-            it.copy(location = resolveEventLocation(it.location, homeLocation))
+            it.copy(location = resolveEventLocation(it.location, homeLocation, keywordOverride(it.title)))
         }
 
-        fun isAssignmentOrDeadline(event: CalendarEvent): Boolean {
-            val title = event.title.lowercase()
-            val desc = event.description?.lowercase() ?: ""
-            return title.contains("assignment") || title.contains("submission") ||
-                   title.contains("due") || title.contains("prototype") ||
-                   title.contains("quiz") || title.contains("deadline") ||
-                   desc.contains("due date") || desc.contains("submission") ||
-                   Regex("""\b(a[1-9]|m[1-9]|p[1-9])\b""").containsMatchIn(title)
-        }
+        // Manual events go through the same resolution, so "Work"/"Home" typed there follow your saved places.
+        val manualJson = preferencesManager.manualEventsFlow.firstOrNull() ?: ""
+        val manualEvents = runCatching { kotlinx.serialization.json.Json.decodeFromString<List<CalendarEvent>>(manualJson) }
+            .getOrDefault(emptyList())
+            .map { it.copy(location = resolveEventLocation(it.location, "")) }
 
         val allEvents = (mappedLocalEvents + workEvents + collegeEvents + personalEvents).filter {
-            it.endTime > startTimeMillis && it.startTime < endTimeMillis && !isAssignmentOrDeadline(it)
-        }
+            !it.isAssignmentOrDeadline()
+        } + manualEvents
+        val inRange = allEvents.filter { it.endTime > startTimeMillis && it.startTime < endTimeMillis }
 
         // Deduplicate events that have matching titles and start/end times
         val deduplicatedEvents = mutableListOf<CalendarEvent>()
-        for (event in allEvents.sortedBy { it.startTime }) {
+        for (event in inRange.sortedBy { it.startTime }) {
             val duplicateIndex = deduplicatedEvents.indexOfFirst { existing ->
                 existing.title.trim().equals(event.title.trim(), ignoreCase = true) &&
                 kotlin.math.abs(existing.startTime - event.startTime) < 5 * 60 * 1000L &&

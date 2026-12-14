@@ -1,5 +1,6 @@
 package com.example.kairo.ui
 
+import com.example.kairo.ui.theme.*
 import android.app.Application
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -114,30 +115,22 @@ fun SettingsScreen() {
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
             // Cloud Sync Status Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(16.dp).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (loggedInUserEmail != null) "Cloud Backup Active" else "Local Storage Only",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        KairoSectionTitle(if (loggedInUserEmail != null) "Backed up" else "On this phone only")
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (loggedInUserEmail != null) "Synced with Supabase ($loggedInUserEmail)" else "Sign in on Profile tab to enable cross-device sync",
+                            text = if (loggedInUserEmail != null) "Synced to $loggedInUserEmail" else "Sign in on Profile to back up your settings",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -146,16 +139,12 @@ fun SettingsScreen() {
             }
 
             // Section 1: Calendars
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(35.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("Calendars", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    KairoSectionTitle("Calendars")
                     KairoTextField(
                         value = tempWorkUrl,
                         onValueChange = { tempWorkUrl = it },
@@ -181,16 +170,12 @@ fun SettingsScreen() {
             }
 
             // Section 2: Addresses
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("Addresses", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    KairoSectionTitle("Addresses")
                     ExposedDropdownMenuBox(
                         expanded = expandedHome,
                         onExpandedChange = { expandedHome = it }
@@ -278,16 +263,12 @@ fun SettingsScreen() {
             }
 
             // Section 3: Time & Transport
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("Time & Transport", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    KairoSectionTitle("Getting around")
                     
                     ExposedDropdownMenuBox(
                         expanded = expandedTransport,
@@ -340,16 +321,12 @@ fun SettingsScreen() {
             }
 
             // Section 4: Human Routine & Buffers
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("Human Routine & Buffers", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    KairoSectionTitle("Routine")
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -414,7 +391,7 @@ fun SettingsScreen() {
             }
 
             KairoButton(
-                text = "Save All Settings",
+                text = "Save settings",
                 onClick = { 
                     viewModel.saveAllSettings(
                         workUrl = tempWorkUrl,
@@ -437,7 +414,8 @@ fun SettingsScreen() {
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isValidatingWork,
                 isLoading = isValidatingWork,
-                loadingText = "Validating & Saving..."
+                loadingText = "Validating & saving…",
+                primary = true
             )
             Spacer(modifier = Modifier.height(100.dp))
         }

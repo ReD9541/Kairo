@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.kairo.R
 import kotlinx.coroutines.delay
 
@@ -46,17 +47,22 @@ fun SplashScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.ic_kairo_logo),
+                painter = painterResource(id = R.drawable.ic_kairo_mark),
                 contentDescription = "Kairo Logo",
                 modifier = Modifier
-                    .size(180.dp)
+                    .size(140.dp)
                     .scale(scale.value)
             )
             Spacer(modifier = Modifier.height(24.dp))
             Text(
-                text = "KAIRO",
-                style = MaterialTheme.typography.headlineLarge,
+                text = "kairo",
+                style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "Plans your day around real life",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

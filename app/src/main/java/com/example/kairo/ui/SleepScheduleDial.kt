@@ -1,5 +1,6 @@
 package com.example.kairo.ui
 
+import com.example.kairo.ui.theme.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -95,13 +96,13 @@ fun SleepScheduleDial(
             val wakeRad = Math.toRadians(wakeAngle.toDouble() - 90.0)
             val wakeX = center.x + radius * cos(wakeRad).toFloat()
             val wakeY = center.y + radius * sin(wakeRad).toFloat()
-            drawCircle(color = Color(0xFFFF9800), radius = 15.dp.toPx(), center = Offset(wakeX, wakeY))
+            drawCircle(color = OrbitMoon, radius = 15.dp.toPx(), center = Offset(wakeX, wakeY))
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(text = "Bed: $sleepTime", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = "Wake: $wakeUpTime", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFF9800))
+            Text(text = "Wake: $wakeUpTime", style = MaterialTheme.typography.titleMedium, color = OrbitMoon)
         }
     }
 }

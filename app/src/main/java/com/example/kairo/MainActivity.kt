@@ -1,5 +1,11 @@
 package com.example.kairo
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -51,11 +57,20 @@ class MainActivity : ComponentActivity() {
                 var selectedEventId by remember { mutableStateOf<String?>(null) }
                 val currentRoute = backStack.lastOrNull() ?: SplashRoute
 
-                val headerTitle = when (currentRoute) {
-                    is MilestoneRoute -> "WEEKLY MILESTONES"
-                    is UserRoute -> "YOUR PROFILE"
-                    is SettingsRoute -> "APP SETTINGS"
-                    else -> "LET'S GET YOU ON TRACK"
+                val selectedDateMillis by dashboardViewModel.selectedDateMillis.collectAsState()
+                val (headerTitle, headerSubtitle) = when (currentRoute) {
+                    is MilestoneRoute -> "Milestones" to "Assignments and goals"
+                    is UserRoute -> "Profile" to "Your routine and account"
+                    is SettingsRoute -> "Settings" to "How Kairo plans your day"
+                    else -> {
+                        val viewing = java.util.Calendar.getInstance().apply { timeInMillis = selectedDateMillis }
+                        val today = java.util.Calendar.getInstance()
+                        val isToday = viewing.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR) &&
+                            viewing.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)
+                        val locale = java.util.Locale.getDefault()
+                        (if (isToday) "Today" else java.text.SimpleDateFormat("EEEE", locale).format(viewing.time)) to
+                            java.text.SimpleDateFormat("EEEE d MMMM", locale).format(viewing.time)
+                    }
                 }
 
                 AnimatedStarsBackground {
@@ -64,20 +79,7 @@ class MainActivity : ComponentActivity() {
                         topBar = {
                             if (currentRoute !is SplashRoute) {
                                 TopAppBar(
-                                    title = { 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = headerTitle,
-                                                style = MaterialTheme.typography.titleLarge.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            )
-                                        }
-                                    },
+                                    title = { KairoPageHeader(title = headerTitle, subtitle = headerSubtitle) },
                                     colors = TopAppBarDefaults.topAppBarColors(
                                         containerColor = Color.Transparent
                                     )
@@ -90,12 +92,12 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 20.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF14141E) // Dark opaque background
+                                    shape = RoundedCornerShape(percent = 50),
+                                    color = com.example.kairo.ui.theme.OrbitPanel
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(6.dp).fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         CustomNavBarItem(
@@ -107,10 +109,9 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 dashboardViewModel.loadSchedule()
                                             },
-                                            selectedIcon = Icons.Filled.Home,
-                                            unselectedIcon = Icons.Outlined.Home,
-                                            label = "Home",
-                                            modifier = Modifier.weight(1f)
+                                            icon = KairoIcons.Home,
+                                            label = "Today",
+                                            modifier = Modifier.weight(if (currentRoute is DashboardRoute) 2.4f else 1f)
                                         )
                                         
                                         CustomNavBarItem(
@@ -121,25 +122,21 @@ class MainActivity : ComponentActivity() {
                                                     backStack.add(MilestoneRoute)
                                                 }
                                             },
-                                            selectedIcon = Icons.Filled.FactCheck,
-                                            unselectedIcon = Icons.Outlined.FactCheck,
+                                            icon = KairoIcons.Milestones,
                                             label = "Milestones",
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(if (currentRoute is MilestoneRoute) 2.4f else 1f)
                                         )
                                         
-                                        // Primary Squircle FAB
+                                        // Add: the halo-coloured circle at the centre of the bar
                                         Box(
                                             modifier = Modifier
-                                                .padding(horizontal = 8.dp)
                                                 .size(52.dp)
-                                                .background(MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(8.dp))
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null
-                                                ) { showAddEventPopup = true },
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .clickable(onClickLabel = "Add event", role = Role.Button) { showAddEventPopup = true },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Rounded.Add, "Add Event", tint = Color(0xFF06080D), modifier = Modifier.size(28.dp))
+                                            Icon(painterResource(KairoIcons.Add), "Add event", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
                                         }
 
                                         CustomNavBarItem(
@@ -150,10 +147,9 @@ class MainActivity : ComponentActivity() {
                                                     backStack.add(UserRoute)
                                                 }
                                             },
-                                            selectedIcon = Icons.Filled.Person,
-                                            unselectedIcon = Icons.Outlined.Person,
+                                            icon = KairoIcons.Profile,
                                             label = "Profile",
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(if (currentRoute is UserRoute) 2.4f else 1f)
                                         )
                                         
                                         CustomNavBarItem(
@@ -164,10 +160,9 @@ class MainActivity : ComponentActivity() {
                                                     backStack.add(SettingsRoute)
                                                 }
                                             },
-                                            selectedIcon = Icons.Filled.Settings,
-                                            unselectedIcon = Icons.Outlined.Settings,
+                                            icon = KairoIcons.Settings,
                                             label = "Settings",
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(if (currentRoute is SettingsRoute) 2.4f else 1f)
                                         )
                                     }
                                 }
@@ -224,68 +219,43 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Orbit tab: the open tab is a filled pill with its name; the others are round icons. */
 @Composable
 fun CustomNavBarItem(
     selected: Boolean,
     onClick: () -> Unit,
-    selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    unselectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: Int,
     label: String,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val contentColor = if (selected) MaterialTheme.colorScheme.primary else Color.Gray
-
-    Box(
-        modifier = modifier
-            .height(56.dp)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (selected) {
-            // Light flare background
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), Color.Transparent),
-                            startY = 0f,
-                            endY = Float.POSITIVE_INFINITY
-                        )
-                    )
-            )
-            // Top solid indicator line
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.6f)
-                    .height(3.dp)
-                    .background(MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
-                    .align(Alignment.TopCenter)
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxSize()
+    Box(modifier = modifier.height(52.dp), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier
+                .then(if (selected) Modifier.fillMaxWidth() else Modifier.size(52.dp))
+                .height(52.dp)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(if (selected) com.example.kairo.ui.theme.OrbitStarlight else Color.Transparent)
+                .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+                .semantics { contentDescription = label }
+                .padding(horizontal = if (selected) 12.dp else 0.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(24.dp)
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = if (selected) com.example.kairo.ui.theme.OrbitSpace else com.example.kairo.ui.theme.OrbitMuted,
+                modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor
-            )
+            if (selected) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = com.example.kairo.ui.theme.OrbitSpace,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

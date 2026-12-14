@@ -39,7 +39,29 @@ class PreferencesManager(private val context: Context) {
         val MIN_STUDY_SLOT_MINS = stringPreferencesKey("min_study_slot_mins")
         val QUICK_MEAL_MODE = stringPreferencesKey("quick_meal_mode")
         val RUNNING_LATE_MINS = stringPreferencesKey("running_late_mins")
+        // When synced settings were last changed on this device; compared with Supabase's updated_at.
+        val LOCAL_UPDATED_AT = stringPreferencesKey("local_updated_at")
+
+        private fun utcFormat(pattern: String) =
+            java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+
+        fun formatIsoUtc(millis: Long): String = utcFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").format(java.util.Date(millis))
+
+        /** Postgres timestamptz comes back as UTC, e.g. "2026-12-12T03:04:05.123+00:00". Second precision is enough. */
+        fun parseIsoUtc(iso: String?): Long =
+            runCatching { utcFormat("yyyy-MM-dd'T'HH:mm:ss").parse(iso!!.take(19))!!.time }.getOrDefault(0L)
     }
+
+    private suspend fun editStamped(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        context.dataStore.edit { preferences ->
+            block(preferences)
+            preferences[LOCAL_UPDATED_AT] = System.currentTimeMillis().toString()
+        }
+    }
+
+    /** 0 if synced settings were never changed on this device. */
+    suspend fun localUpdatedAtMillis(): Long =
+        context.dataStore.data.first()[LOCAL_UPDATED_AT]?.toLongOrNull() ?: 0L
 
     val preferencesFlow: Flow<Preferences> = context.dataStore.data
 
@@ -83,21 +105,28 @@ class PreferencesManager(private val context: Context) {
         .map { preferences -> preferences[MIN_STUDY_SLOT_MINS] ?: "35" }
 
     val quickMealModeFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[QUICK_MEAL_MODE]?.toBoolean() ?: false }
+        // "Quick Meal Today": stored as "true@yyyyMMdd" so it switches itself off tomorrow.
+        .map { preferences -> preferences[QUICK_MEAL_MODE] == "true@${todayStamp()}" }
 
     val runningLateMinsFlow: Flow<Int> = context.dataStore.data
-        .map { preferences -> preferences[RUNNING_LATE_MINS]?.toIntOrNull() ?: 0 }
+        .map { preferences ->
+            // Stored as "mins@yyyyMMdd" so yesterday's offset doesn't leak into today.
+            val parts = preferences[RUNNING_LATE_MINS]?.split("@")
+            if (parts?.getOrNull(1) == todayStamp()) parts[0].toIntOrNull() ?: 0 else 0
+        }
+
+    private fun todayStamp(): String = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
 
     suspend fun saveWorkCalendarUrl(url: String) {
-        context.dataStore.edit { preferences -> preferences[WORK_CALENDAR_URL] = url }
+        editStamped { preferences -> preferences[WORK_CALENDAR_URL] = url }
     }
 
     suspend fun saveCollegeCalendarUrl(url: String) {
-        context.dataStore.edit { preferences -> preferences[COLLEGE_CALENDAR_URL] = url }
+        editStamped { preferences -> preferences[COLLEGE_CALENDAR_URL] = url }
     }
 
     suspend fun savePersonalCalendarUrl(url: String) {
-        context.dataStore.edit { preferences -> preferences[PERSONAL_CALENDAR_URL] = url }
+        editStamped { preferences -> preferences[PERSONAL_CALENDAR_URL] = url }
     }
 
     val homeLocationFlow: Flow<String> = context.dataStore.data
@@ -116,27 +145,27 @@ class PreferencesManager(private val context: Context) {
         .map { preferences -> preferences[SLEEP_TIME] ?: "22:30" }
 
     suspend fun saveHomeLocation(location: String) {
-        context.dataStore.edit { preferences -> preferences[HOME_LOCATION] = location }
+        editStamped { preferences -> preferences[HOME_LOCATION] = location }
     }
 
     suspend fun saveWorkLocation(location: String) {
-        context.dataStore.edit { preferences -> preferences[WORK_LOCATION] = location }
+        editStamped { preferences -> preferences[WORK_LOCATION] = location }
     }
 
     suspend fun saveCollegeLocation(location: String) {
-        context.dataStore.edit { preferences -> preferences[COLLEGE_LOCATION] = location }
+        editStamped { preferences -> preferences[COLLEGE_LOCATION] = location }
     }
 
     suspend fun saveTransportMode(mode: String) {
-        context.dataStore.edit { preferences -> preferences[TRANSPORT_MODE] = mode }
+        editStamped { preferences -> preferences[TRANSPORT_MODE] = mode }
     }
 
     suspend fun saveWakeUpTime(time: String) {
-        context.dataStore.edit { preferences -> preferences[WAKE_UP_TIME] = time }
+        editStamped { preferences -> preferences[WAKE_UP_TIME] = time }
     }
 
     suspend fun saveSleepTime(time: String) {
-        context.dataStore.edit { preferences -> preferences[SLEEP_TIME] = time }
+        editStamped { preferences -> preferences[SLEEP_TIME] = time }
     }
 
     val customMilestonesFlow: Flow<String> = context.dataStore.data
@@ -152,27 +181,27 @@ class PreferencesManager(private val context: Context) {
         .map { preferences -> preferences[MANUAL_EVENTS] ?: "" }
 
     suspend fun saveCustomMilestones(milestonesJson: String) {
-        context.dataStore.edit { preferences -> preferences[CUSTOM_MILESTONES] = milestonesJson }
+        editStamped { preferences -> preferences[CUSTOM_MILESTONES] = milestonesJson }
     }
 
     suspend fun saveCompletedMilestones(completedJson: String) {
-        context.dataStore.edit { preferences -> preferences[COMPLETED_MILESTONES] = completedJson }
+        editStamped { preferences -> preferences[COMPLETED_MILESTONES] = completedJson }
     }
 
     suspend fun saveMainGoalMilestones(mainGoalsJson: String) {
-        context.dataStore.edit { preferences -> preferences[MAIN_GOAL_MILESTONES] = mainGoalsJson }
+        editStamped { preferences -> preferences[MAIN_GOAL_MILESTONES] = mainGoalsJson }
     }
 
     suspend fun saveManualEvents(eventsJson: String) {
-        context.dataStore.edit { preferences -> preferences[MANUAL_EVENTS] = eventsJson }
+        editStamped { preferences -> preferences[MANUAL_EVENTS] = eventsJson }
     }
 
     suspend fun saveUserName(name: String) {
-        context.dataStore.edit { preferences -> preferences[USER_NAME] = name }
+        editStamped { preferences -> preferences[USER_NAME] = name }
     }
 
     suspend fun savePomodoroDurations(work: String, breakTime: String) {
-        context.dataStore.edit { preferences -> 
+        editStamped { preferences -> 
             preferences[POMODORO_WORK_DURATION] = work
             preferences[POMODORO_BREAK_DURATION] = breakTime
         }
@@ -186,7 +215,7 @@ class PreferencesManager(private val context: Context) {
         dinner: String,
         minStudy: String
     ) {
-        context.dataStore.edit { preferences ->
+        editStamped { preferences ->
             preferences[MORNING_ROUTINE_MINS] = morning
             preferences[POST_COMMUTE_DECOMPRESS_MINS] = decompress
             preferences[STUDY_PREP_BUFFER_MINS] = studyPrep
@@ -198,13 +227,13 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun toggleQuickMealMode(enabled: Boolean) {
         context.dataStore.edit { preferences ->
-            preferences[QUICK_MEAL_MODE] = enabled.toString()
+            preferences[QUICK_MEAL_MODE] = "$enabled@${todayStamp()}"
         }
     }
 
     suspend fun setRunningLateMins(mins: Int) {
         context.dataStore.edit { preferences ->
-            preferences[RUNNING_LATE_MINS] = mins.toString()
+            preferences[RUNNING_LATE_MINS] = "$mins@${todayStamp()}"
         }
     }
 
@@ -233,7 +262,8 @@ class PreferencesManager(private val context: Context) {
             customMilestones = preferences[CUSTOM_MILESTONES] ?: "",
             completedMilestones = preferences[COMPLETED_MILESTONES] ?: "",
             mainGoalMilestones = preferences[MAIN_GOAL_MILESTONES] ?: "",
-            manualEvents = preferences[MANUAL_EVENTS] ?: ""
+            manualEvents = preferences[MANUAL_EVENTS] ?: "",
+            updatedAt = formatIsoUtc(preferences[LOCAL_UPDATED_AT]?.toLongOrNull() ?: System.currentTimeMillis())
         )
     }
 
@@ -261,6 +291,7 @@ class PreferencesManager(private val context: Context) {
             if (remote.completedMilestones.isNotBlank()) preferences[COMPLETED_MILESTONES] = remote.completedMilestones
             if (remote.mainGoalMilestones.isNotBlank()) preferences[MAIN_GOAL_MILESTONES] = remote.mainGoalMilestones
             if (remote.manualEvents.isNotBlank()) preferences[MANUAL_EVENTS] = remote.manualEvents
+            preferences[LOCAL_UPDATED_AT] = parseIsoUtc(remote.updatedAt).toString()
         }
     }
 }

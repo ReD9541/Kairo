@@ -40,10 +40,10 @@ sealed interface ScheduleItem {
 
     data class Decompression(
         override val id: String,
-        override val title: String = "Post-Commute Decompression",
+        override val title: String = "Unwind at home",
         override val startTime: Long,
         override val endTime: Long,
-        val description: String = "Arrive home, shower, change & unwind"
+        val description: String = "Shower, change and switch off"
     ) : ScheduleItem
 
     data class MorningRoutine(

@@ -40,7 +40,13 @@ data class LegProperties(
 data class Transportation(
     @Json(name = "name") val name: String?,
     @Json(name = "disassembledName") val disassembledName: String?,
-    @Json(name = "product") val product: Product?
+    @Json(name = "product") val product: Product?,
+    @Json(name = "destination") val destination: TransportDestination? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TransportDestination(
+    @Json(name = "name") val name: String?
 )
 
 @JsonClass(generateAdapter = true)
@@ -56,5 +62,6 @@ data class StopFinderResponse(
 @JsonClass(generateAdapter = true)
 data class TfNSWLocation(
     @Json(name = "id") val id: String?,
-    @Json(name = "name") val name: String?
+    @Json(name = "name") val name: String?,
+    @Json(name = "isBest") val isBest: Boolean? = null
 )

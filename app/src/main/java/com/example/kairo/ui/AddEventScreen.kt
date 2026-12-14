@@ -1,7 +1,6 @@
 package com.example.kairo.ui
 
-import android.app.TimePickerDialog
-import android.widget.TimePicker
+import com.example.kairo.ui.theme.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -30,6 +29,9 @@ fun AddEventPopup(
     var startMin by remember { mutableStateOf(0) }
     var endHour by remember { mutableStateOf(13) }
     var endMin by remember { mutableStateOf(0) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showStartPicker by remember { mutableStateOf(false) }
+    var showEndPicker by remember { mutableStateOf(false) }
     
     val isAddingEvent by viewModel.isAddingEvent.collectAsState()
     val addEventError by viewModel.addEventError.collectAsState()
@@ -53,7 +55,8 @@ fun AddEventPopup(
         }
     }
 
-    val currentCal = Calendar.getInstance()
+    // Default to the day being viewed on the dashboard, not always today.
+    val currentCal = Calendar.getInstance().apply { timeInMillis = viewModel.selectedDateMillis.value }
     var selectedYear by remember { mutableStateOf(currentCal.get(Calendar.YEAR)) }
     var selectedMonth by remember { mutableStateOf(currentCal.get(Calendar.MONTH)) }
     var selectedDay by remember { mutableStateOf(currentCal.get(Calendar.DAY_OF_MONTH)) }
@@ -86,19 +89,14 @@ fun AddEventPopup(
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
                     .wrapContentHeight(),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                shape = KairoCardShape,
+                colors = CardDefaults.cardColors(containerColor = KairoSheetColor)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Add Manual Event", 
-                        style = MaterialTheme.typography.titleLarge, 
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    KairoPageHeader(title = "New event")
 
                     KairoTextField(
                         value = title,
@@ -149,15 +147,7 @@ fun AddEventPopup(
                     KairoButton(
                         text = "Date: ${formatDate(selectedYear, selectedMonth, selectedDay)}",
                         onClick = {
-                            android.app.DatePickerDialog(
-                                context,
-                                { _, y, m, d ->
-                                    selectedYear = y
-                                    selectedMonth = m
-                                    selectedDay = d
-                                },
-                                selectedYear, selectedMonth, selectedDay
-                            ).show()
+                            showDatePicker = true
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -166,10 +156,7 @@ fun AddEventPopup(
                         KairoButton(
                             text = "Start: ${formatTime(startHour, startMin)}",
                             onClick = {
-                                TimePickerDialog(context, { _: TimePicker, h: Int, m: Int ->
-                                    startHour = h
-                                    startMin = m
-                                }, startHour, startMin, false).show()
+                                showStartPicker = true
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -177,10 +164,7 @@ fun AddEventPopup(
                         KairoButton(
                             text = "End: ${formatTime(endHour, endMin)}",
                             onClick = {
-                                TimePickerDialog(context, { _: TimePicker, h: Int, m: Int ->
-                                    endHour = h
-                                    endMin = m
-                                }, endHour, endMin, false).show()
+                                showEndPicker = true
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -198,7 +182,8 @@ fun AddEventPopup(
                         )
                         Spacer(modifier = Modifier.width(16.dp))
                         KairoButton(
-                            text = "Save Event",
+                            text = "Save event",
+                            primary = true,
                             onClick = {
                                 val sCal = Calendar.getInstance().apply {
                                     set(selectedYear, selectedMonth, selectedDay, startHour, startMin, 0)
@@ -232,5 +217,24 @@ fun AddEventPopup(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
             )
         }
+    }
+
+    if (showDatePicker) {
+        KairoDatePickerDialog(
+            initialMillis = Calendar.getInstance().apply { set(selectedYear, selectedMonth, selectedDay, 12, 0) }.timeInMillis,
+            onPick = { millis ->
+                val picked = Calendar.getInstance().apply { timeInMillis = millis }
+                selectedYear = picked.get(Calendar.YEAR)
+                selectedMonth = picked.get(Calendar.MONTH)
+                selectedDay = picked.get(Calendar.DAY_OF_MONTH)
+            },
+            onDismiss = { showDatePicker = false }
+        )
+    }
+    if (showStartPicker) {
+        KairoTimePickerDialog("Start time", startHour, startMin, onPick = { h, m -> startHour = h; startMin = m }, onDismiss = { showStartPicker = false })
+    }
+    if (showEndPicker) {
+        KairoTimePickerDialog("End time", endHour, endMin, onPick = { h, m -> endHour = h; endMin = m }, onDismiss = { showEndPicker = false })
     }
 }

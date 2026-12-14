@@ -1,6 +1,7 @@
 package com.example.kairo.data.local
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.provider.CalendarContract
@@ -12,20 +13,25 @@ class CalendarProviderDataSource(private val context: Context) {
 
     suspend fun getEvents(startTime: Long, endTime: Long): List<CalendarEvent> = withContext(Dispatchers.IO) {
         val events = mutableListOf<CalendarEvent>()
+        // Instances (not Events) expands repeating events and gives real per-occurrence end times.
         val projection = arrayOf(
-            CalendarContract.Events._ID,
-            CalendarContract.Events.TITLE,
-            CalendarContract.Events.DTSTART,
-            CalendarContract.Events.DTEND,
-            CalendarContract.Events.EVENT_LOCATION,
-            CalendarContract.Events.DESCRIPTION
+            CalendarContract.Instances._ID,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.DESCRIPTION
         )
 
-        val selection = "((${CalendarContract.Events.DTSTART} >= ?) AND (${CalendarContract.Events.DTSTART} <= ?))"
-        val selectionArgs = arrayOf(startTime.toString(), endTime.toString())
+        // All-day items (birthdays, holidays) would otherwise block out the whole day.
+        val selection = "${CalendarContract.Instances.ALL_DAY} = 0"
+        val selectionArgs: Array<String>? = null
 
         val contentResolver: ContentResolver = context.contentResolver
-        val uri = CalendarContract.Events.CONTENT_URI
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, startTime)
+            ContentUris.appendId(it, endTime)
+        }.build()
 
         try {
             val cursor: Cursor? = contentResolver.query(
@@ -33,16 +39,16 @@ class CalendarProviderDataSource(private val context: Context) {
                 projection,
                 selection,
                 selectionArgs,
-                "${CalendarContract.Events.DTSTART} ASC"
+                "${CalendarContract.Instances.BEGIN} ASC"
             )
 
             cursor?.use {
-                val idIndex = it.getColumnIndexOrThrow(CalendarContract.Events._ID)
-                val titleIndex = it.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
-                val startIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
-                val endIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
-                val locationIndex = it.getColumnIndexOrThrow(CalendarContract.Events.EVENT_LOCATION)
-                val descIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DESCRIPTION)
+                val idIndex = it.getColumnIndexOrThrow(CalendarContract.Instances._ID)
+                val titleIndex = it.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+                val startIndex = it.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+                val endIndex = it.getColumnIndexOrThrow(CalendarContract.Instances.END)
+                val locationIndex = it.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_LOCATION)
+                val descIndex = it.getColumnIndexOrThrow(CalendarContract.Instances.DESCRIPTION)
 
                 while (it.moveToNext()) {
                     val id = it.getLong(idIndex)

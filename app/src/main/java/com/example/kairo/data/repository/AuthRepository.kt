@@ -56,19 +56,15 @@ class AuthRepository(private val preferencesManager: PreferencesManager) {
         }
     }
 
-    suspend fun fetchRemoteSettings(userId: String): RemoteUserSettings? {
-        return try {
-            SupabaseClient.postgrest["user_settings"]
-                .select {
-                    filter {
-                        eq("id", userId)
-                    }
+    /** Null only when there's no row yet. Network/decode errors throw, so a failed read never looks like "no cloud copy". */
+    suspend fun fetchRemoteSettings(userId: String): RemoteUserSettings? =
+        SupabaseClient.postgrest["user_settings"]
+            .select {
+                filter {
+                    eq("id", userId)
                 }
-                .decodeSingleOrNull<RemoteUserSettings>()
-        } catch (e: Exception) {
-            null
-        }
-    }
+            }
+            .decodeSingleOrNull<RemoteUserSettings>()
 
     suspend fun pushLocalToRemote(userId: String): Result<Unit> {
         return try {
@@ -83,12 +79,14 @@ class AuthRepository(private val preferencesManager: PreferencesManager) {
     suspend fun syncRemoteToLocalOrPush(userId: String): Result<Unit> {
         return try {
             val remote = fetchRemoteSettings(userId)
-            if (remote != null) {
+            val localUpdated = preferencesManager.localUpdatedAtMillis()
+            // Newest wins. A device that never changed anything (fresh install) takes the cloud copy.
+            if (remote != null && (localUpdated == 0L || PreferencesManager.parseIsoUtc(remote.updatedAt) > localUpdated)) {
                 preferencesManager.importRemoteUserSettings(remote)
+                Result.success(Unit)
             } else {
                 pushLocalToRemote(userId)
             }
-            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }

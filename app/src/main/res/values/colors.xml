@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Orbit night sky: shown before the first frame so the app never flashes white. -->
+    <color name="orbit_space">#FF070B1A</color>
 </resources>

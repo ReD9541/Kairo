@@ -1,4 +1,7 @@
 <resources>
-
-    <style name="Theme.Kairo" parent="Theme.MaterialComponents.Light" />
+    <style name="Theme.Kairo" parent="Theme.MaterialComponents.Light">
+        <item name="android:windowBackground">@color/orbit_space</item>
+        <item name="android:statusBarColor">@color/orbit_space</item>
+        <item name="android:navigationBarColor">@color/orbit_space</item>
+    </style>
 </resources>

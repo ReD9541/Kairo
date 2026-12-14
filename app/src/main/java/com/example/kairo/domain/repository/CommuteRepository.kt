@@ -15,4 +15,7 @@ interface CommuteRepository {
     suspend fun validateLocation(locationName: String): Boolean
     
     suspend fun getLocationSuggestions(query: String): List<String>
+
+    /** Look up these places ahead of time so the first trips of a day plan faster. */
+    suspend fun prefetchPlaces(names: List<String>) {}
 }

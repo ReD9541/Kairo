@@ -1,5 +1,8 @@
 package com.example.kairo.ui
 
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -69,34 +72,35 @@ fun AnimatedStarsBackground(modifier: Modifier = Modifier, content: @Composable 
                 )
             )
     ) {
+        // One batched drawPoints call per layer, into arrays reused every frame: 3 draw calls and no
+        // per-frame allocations, instead of 600 separate drawCircle calls.
+        val buffers = remember { listOf(FloatArray(layer1Stars.size * 2), FloatArray(layer2Stars.size * 2), FloatArray(layer3Stars.size * 2)) }
+        val paint = remember {
+            android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.WHITE
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val width = size.width
             val height = size.height
 
-            // Helper to draw a layer
-            fun drawStarLayer(stars: List<Offset>, radius: Float, progress: Float) {
-                stars.forEach { normalizedOffset ->
-                    val x = normalizedOffset.x * width
-                    // Base y
-                    val baseY = normalizedOffset.y * height
-                    
-                    // Shift y up by progress. Progress goes 0 -> 1, so we shift up to 1 full screen height
-                    var shiftedY = baseY - (progress * height)
-                    
-                    // If it goes above the screen, wrap it to the bottom
-                    if (shiftedY < 0) shiftedY += height
-                    
-                    drawCircle(
-                        color = Color.White,
-                        radius = radius,
-                        center = Offset(x, shiftedY)
-                    )
+            // Stars drift up and wrap to the bottom; progress 0 -> 1 is one full screen height.
+            fun drawStarLayer(stars: List<Offset>, buffer: FloatArray, radius: Float, progress: Float) {
+                stars.forEachIndexed { i, star ->
+                    var y = star.y - progress
+                    if (y < 0f) y += 1f
+                    buffer[i * 2] = star.x * width
+                    buffer[i * 2 + 1] = y * height
                 }
+                paint.strokeWidth = radius * 2
+                drawIntoCanvas { it.nativeCanvas.drawPoints(buffer, paint) }
             }
 
-            drawStarLayer(layer1Stars, 1f, offset1)
-            drawStarLayer(layer2Stars, 1.5f, offset2)
-            drawStarLayer(layer3Stars, 2.5f, offset3)
+            drawStarLayer(layer1Stars, buffers[0], 1f, offset1)
+            drawStarLayer(layer2Stars, buffers[1], 1.5f, offset2)
+            drawStarLayer(layer3Stars, buffers[2], 2.5f, offset3)
         }
 
         content()

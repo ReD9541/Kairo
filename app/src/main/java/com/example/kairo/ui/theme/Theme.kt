@@ -6,25 +6,29 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val LunarDarkColorScheme = darkColorScheme(
-    primary = LunarCyanPrimary,
-    onPrimary = Color(0xFF06080D),
-    primaryContainer = LunarCyanDark,
-    onPrimaryContainer = Color.White,
-    secondary = LunarSilverHighland,
-    onSecondary = Color(0xFF06080D),
-    secondaryContainer = DarkSurfaceVariant,
-    onSecondaryContainer = LunarSilverHighland,
-    tertiary = LunarMineralGold,
-    onTertiary = Color(0xFF06080D),
-    background = Color.Transparent, // Gradient handled by AnimatedStarsBackground
-    onBackground = OnDarkSurface,
-    surface = DarkSurface,
-    onSurface = OnDarkSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = OnDarkSurfaceVariant,
-    error = Color(0xFFF87171),
-    onError = Color.Black
+private val OrbitColorScheme = darkColorScheme(
+    primary = OrbitHalo,
+    onPrimary = OrbitSpace,
+    primaryContainer = OrbitTrack,
+    onPrimaryContainer = OrbitStarlight,
+    secondary = OrbitStarlight,
+    onSecondary = OrbitSpace,
+    secondaryContainer = OrbitPanelDeep,
+    onSecondaryContainer = OrbitStarlight,
+    tertiary = OrbitMoon,
+    onTertiary = OrbitSpace,
+    background = Color.Transparent, // the sky is drawn by AnimatedStarsBackground
+    onBackground = OrbitStarlight,
+    surface = OrbitPanel,
+    onSurface = OrbitStarlight,
+    surfaceVariant = OrbitPanelDeep,
+    onSurfaceVariant = OrbitMuted,
+    surfaceContainerHigh = OrbitPanel,
+    surfaceContainerHighest = OrbitPanelDeep,
+    outline = OrbitTrack,
+    outlineVariant = OrbitTrack,
+    error = OrbitMoon,
+    onError = OrbitSpace
 )
 
 @Composable
@@ -33,7 +37,7 @@ fun KairoTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = LunarDarkColorScheme,
+        colorScheme = OrbitColorScheme,
         typography = Typography,
         content = content
     )

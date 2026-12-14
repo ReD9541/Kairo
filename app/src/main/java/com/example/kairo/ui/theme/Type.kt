@@ -8,131 +8,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.kairo.R
 
-val ConcertOneFontFamily = FontFamily(
-    Font(R.font.concert_one, FontWeight.Normal),
-    Font(R.font.concert_one, FontWeight.Medium),
-    Font(R.font.concert_one, FontWeight.SemiBold),
-    Font(R.font.concert_one, FontWeight.Bold)
+/** Space Grotesk: titles and every number (times, minutes, dates). */
+val DisplayFontFamily = FontFamily(
+    Font(R.font.space_grotesk_medium, FontWeight.Medium),
+    Font(R.font.space_grotesk_bold, FontWeight.Bold)
 )
 
-val GenosFontFamily = FontFamily(
-    Font(R.font.genos, FontWeight.Normal),
-    Font(R.font.genos, FontWeight.Medium),
-    Font(R.font.genos, FontWeight.Bold),
-    Font(R.font.genos, FontWeight.SemiBold)
+/** Inter: everything you read. */
+val BodyFontFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold)
 )
 
+/** Japanese (朝 昼 夜, カイロ) only; Inter and Space Grotesk have no kana. */
 val NotoSansJPFontFamily = FontFamily(
     Font(R.font.noto_sans_jp, FontWeight.Normal),
     Font(R.font.noto_sans_jp, FontWeight.Medium),
     Font(R.font.noto_sans_jp, FontWeight.Bold)
 )
 
-// Set of Material typography styles to start with
+private fun style(family: FontFamily, weight: FontWeight, size: Int, line: Int, spacing: Double = 0.0) =
+    TextStyle(fontFamily = family, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp, letterSpacing = spacing.sp)
+
 val Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 64.sp,
-        lineHeight = 72.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    displayMedium = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 52.sp,
-        lineHeight = 60.sp,
-        letterSpacing = 0.sp
-    ),
-    displaySmall = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 48.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 38.sp,
-        letterSpacing = 0.sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 34.sp,
-        letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.15.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.5.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.25.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.4.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.5.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = ConcertOneFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
+    displayLarge = style(DisplayFontFamily, FontWeight.Bold, 56, 60, -1.0),
+    displayMedium = style(DisplayFontFamily, FontWeight.Bold, 44, 48, -0.8),
+    displaySmall = style(DisplayFontFamily, FontWeight.Bold, 36, 40, -0.5),
+    headlineLarge = style(DisplayFontFamily, FontWeight.Bold, 32, 36, -0.4),
+    headlineMedium = style(DisplayFontFamily, FontWeight.Bold, 28, 32, -0.3),
+    headlineSmall = style(DisplayFontFamily, FontWeight.Bold, 24, 28, -0.2),
+    titleLarge = style(DisplayFontFamily, FontWeight.Bold, 20, 24),
+    titleMedium = style(BodyFontFamily, FontWeight.SemiBold, 15, 20),
+    titleSmall = style(BodyFontFamily, FontWeight.Medium, 14, 20),
+    bodyLarge = style(BodyFontFamily, FontWeight.Normal, 16, 24),
+    bodyMedium = style(BodyFontFamily, FontWeight.Normal, 14, 20),
+    bodySmall = style(BodyFontFamily, FontWeight.Normal, 12, 16),
+    labelLarge = style(BodyFontFamily, FontWeight.SemiBold, 14, 20),
+    labelMedium = style(BodyFontFamily, FontWeight.Medium, 12, 16),
+    labelSmall = style(DisplayFontFamily, FontWeight.Bold, 11, 14, 1.6)
 )

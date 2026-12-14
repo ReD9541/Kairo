@@ -14,5 +14,19 @@ data class TransitLeg(
     val transportationType: String, // "Train", "Bus", "Walk", etc.
     val durationMillis: Long,
     val originPlatform: String?,
-    val destinationPlatform: String?
+    val destinationPlatform: String?,
+    val lineCode: String? = null,   // "T1", "M1", "610X": what the badge shows
+    val towards: String? = null     // the service's final stop, e.g. "Hornsby"
 )
+
+/** TfNSW leg times are UTC ISO strings like "2026-12-14T23:12:00Z". */
+fun parseTfnswTime(iso: String?): Long? {
+    if (iso.isNullOrBlank()) return null
+    return try {
+        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            .parse(iso)?.time
+    } catch (e: Exception) {
+        null
+    }
+}

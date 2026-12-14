@@ -1,9 +1,26 @@
 package com.example.kairo.ui
 
+import com.example.kairo.ui.theme.KairoIcons
+import androidx.compose.ui.res.painterResource
 import android.Manifest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.kairo.ui.theme.DisplayFontFamily
+import com.example.kairo.ui.theme.KairoEmptyState
+import com.example.kairo.ui.theme.KairoHairline
+import com.example.kairo.ui.theme.kairoPanel
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.FilterChipDefaults
+import com.example.kairo.ui.theme.KairoPillShape
+import com.example.kairo.ui.theme.KairoRoundButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,6 +78,16 @@ fun DashboardScreen(
         }
     }
 
+    // Leave-now reminders need notification access (Android 13+). Asked after calendar so the prompts don't stack.
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        val notificationPermissionState = rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
+        LaunchedEffect(calendarPermissionState.status.isGranted) {
+            if (calendarPermissionState.status.isGranted && !notificationPermissionState.status.isGranted) {
+                notificationPermissionState.launchPermissionRequest()
+            }
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -75,7 +102,7 @@ fun DashboardScreen(
                     Text("Grant Permission")
                 }
             }
-        } else if (uiState.isLoading) {
+        } else if (uiState.isLoading && uiState.scheduleItems.isEmpty()) { // later reloads keep the timeline on screen
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -88,25 +115,33 @@ fun DashboardScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        } else if (uiState.error != null) {
-            Text(
-                text = "Error: ${uiState.error}",
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.align(Alignment.Center)
-            )
+        } else if (uiState.error != null && uiState.scheduleItems.isEmpty()) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Couldn't build your schedule: ${uiState.error}",
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(onClick = { viewModel.loadSchedule() }) { Text("Try again") }
+                TextButton(onClick = { viewModel.resetToCurrentWeek() }) { Text("Back to today") }
+            }
         } else if (uiState.scheduleItems.isEmpty()) {
-            Text(
-                text = "No events scheduled for today.",
+            KairoEmptyState(
+                title = "Nothing planned",
+                body = "Add an event with the + button, or connect a calendar in Settings.",
                 modifier = Modifier.align(Alignment.Center)
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                val now = System.currentTimeMillis()
-                val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val greeting = when {
-                    currentHour < 12 -> "Good Morning"
-                    currentHour < 17 -> "Good Afternoon"
-                    else -> "Good Evening"
+                // Ticks so the clock, "now" highlight and past/active cards stay current.
+                val now by produceState(System.currentTimeMillis()) {
+                    while (true) {
+                        kotlinx.coroutines.delay(30_000)
+                        value = System.currentTimeMillis()
+                    }
                 }
 
                 val dateFormatter = remember { SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()) }
@@ -149,91 +184,87 @@ fun DashboardScreen(
                 }
 
                 val rangeFormatter = remember { SimpleDateFormat("d MMM", Locale.getDefault()) }
-                val weekRangeText = "${rangeFormatter.format(mondayCal.time)} - ${rangeFormatter.format(sundayCal.time)}"
+                val weekRangeText = "${rangeFormatter.format(mondayCal.time)} – ${rangeFormatter.format(sundayCal.time)}"
 
-                // Monday-Sunday Date Carousel
+                var showDatePicker by remember { mutableStateOf(false) }
+                val weekdayFormatter = remember { SimpleDateFormat("EEE", Locale.getDefault()) }
+                fun shiftWeek(weeks: Int) = viewModel.setSelectedDate(
+                    (selectedCal.clone() as Calendar).apply { add(Calendar.WEEK_OF_YEAR, weeks) }.timeInMillis
+                )
+
+                // Week header: ‹ range ›, a Today shortcut when you've wandered off, and the full calendar
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KairoRoundButton(KairoIcons.ChevronLeft, "Previous week", { shiftWeek(-1) }, container = Color.Transparent)
+                    Text(weekRangeText, fontFamily = DisplayFontFamily, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                    KairoRoundButton(KairoIcons.ChevronRight, "Next week", { shiftWeek(1) }, container = Color.Transparent)
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (!isSameDay(selectedCal, Calendar.getInstance())) {
+                        TextButton(onClick = { viewModel.resetToCurrentWeek() }) { Text("Today") }
+                    }
+                    KairoRoundButton(KairoIcons.Event, "Pick a date", { showDatePicker = true })
+                }
+
+                // Seven equal day cells; swipe sideways to change week
+                var dragTotal by remember { mutableStateOf(0f) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .pointerInput(selectedDateMillis) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (kotlin.math.abs(dragTotal) > 80.dp.toPx()) shiftWeek(if (dragTotal < 0) 1 else -1)
+                                    dragTotal = 0f
+                                },
+                                onDragCancel = { dragTotal = 0f }
+                            ) { _, amount -> dragTotal += amount }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     weekDays.forEach { dayCal ->
                         val isSelected = isSameDay(dayCal, selectedCal)
                         val isToday = isSameDay(dayCal, Calendar.getInstance())
-                        val dateText = SimpleDateFormat("EEE\nd", Locale.getDefault()).format(dayCal.time)
-
-                        Surface(
-                            modifier = Modifier.clickable { viewModel.setSelectedDate(dayCal.timeInMillis) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                            border = when {
-                                isSelected -> null
-                                isToday -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            }
+                        val cellShape = RoundedCornerShape(percent = 50)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 64.dp)
+                                .then(
+                                    if (isSelected) Modifier.clip(cellShape).background(MaterialTheme.colorScheme.primary)
+                                    else Modifier.kairoPanel(cellShape, outline = MaterialTheme.colorScheme.primary.takeIf { isToday })
+                                )
+                                .clickable(onClickLabel = "Show ${dateFormatter.format(dayCal.time)}") {
+                                    viewModel.setSelectedDate(dayCal.timeInMillis)
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = dateText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                weekdayFormatter.format(dayCal.time).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                dayCal.get(Calendar.DAY_OF_MONTH).toString(),
+                                fontFamily = DisplayFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
 
-                // Action Controls Row (Choose Week & Ongoing Week)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            android.app.DatePickerDialog(
-                                context,
-                                { _, y, m, d ->
-                                    val pickedCal = Calendar.getInstance().apply {
-                                        set(y, m, d, 12, 0, 0)
-                                    }
-                                    viewModel.setSelectedDate(pickedCal.timeInMillis)
-                                },
-                                selectedCal.get(Calendar.YEAR),
-                                selectedCal.get(Calendar.MONTH),
-                                selectedCal.get(Calendar.DAY_OF_MONTH)
-                            ).show()
-                        },
-                        modifier = Modifier.height(36.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Icon(Icons.Rounded.DateRange, contentDescription = "Choose Week", modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Choose Week", style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                    }
-
-                    Text(
-                        text = weekRangeText,
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (showDatePicker) {
+                    KairoDatePickerDialog(
+                        initialMillis = selectedDateMillis,
+                        onPick = { viewModel.setSelectedDate(it) },
+                        onDismiss = { showDatePicker = false }
                     )
-
-                    TextButton(
-                        onClick = { viewModel.resetToCurrentWeek() },
-                        modifier = Modifier.height(36.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Ongoing Week", modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Ongoing Week", style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                    }
                 }
 
                 // Quick Action Bar for Human Schedule Adjustments
@@ -246,8 +277,11 @@ fun DashboardScreen(
                     FilterChip(
                         selected = quickMealActive,
                         onClick = { viewModel.toggleQuickMealMode() },
-                        label = { Text("Quick Meal Today (25m)", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Restaurant, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                        label = { Text("Quick meal", fontSize = 12.sp) },
+                        shape = KairoPillShape,
+                        colors = orbitChipColors(),
+                        border = null,
+                        leadingIcon = { Icon(painterResource(KairoIcons.MealQuick), contentDescription = null, modifier = Modifier.size(14.dp)) }
                     )
 
                     FilterChip(
@@ -256,54 +290,24 @@ fun DashboardScreen(
                             if (runningLateMins > 0) viewModel.resetRunningLate() else viewModel.addRunningLate15Mins()
                         },
                         label = {
-                            Text(if (runningLateMins > 0) "Running Late (+${runningLateMins}m)" else "+15m Late Offset", fontSize = 12.sp)
+                            Text(if (runningLateMins > 0) "Running late · +$runningLateMins min" else "Running late", fontSize = 12.sp)
                         },
-                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                        shape = KairoPillShape,
+                        colors = orbitChipColors(),
+                        border = null,
+                        leadingIcon = { Icon(painterResource(KairoIcons.Clock), contentDescription = null, modifier = Modifier.size(14.dp)) }
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = greeting,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = dateFormatter.format(Date(now)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = timeFormatter.format(Date(now)),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
                 val listState = rememberLazyListState()
-                val currentIndex = remember(uiState.scheduleItems) {
-                    uiState.scheduleItems.indexOfFirst { it.endTime >= now }.coerceAtLeast(0)
+                val dayMidnight = remember(selectedDateMillis) {
+                    Calendar.getInstance().apply {
+                        timeInMillis = selectedDateMillis
+                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
                 }
-
-                LaunchedEffect(uiState.scheduleItems) {
-                    if (uiState.scheduleItems.isNotEmpty() && currentIndex >= 0) {
-                        listState.scrollToItem(currentIndex)
-                    }
-                }
+                // Open/closed choice per phase, reset when you switch day.
+                val expandedPhases = remember(selectedDateMillis) { mutableStateMapOf<DayPhase, Boolean>() }
 
                 LazyColumn(
                     state = listState,
@@ -311,126 +315,22 @@ fun DashboardScreen(
                         .fillMaxSize()
                         .navigationBarsPadding(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(uiState.scheduleItems, key = { it.id }) { item ->
-                        ScheduleItemTimelineCard(
-                            item = item,
-                            currentTimeMillis = now,
-                            onClick = { onEventClick(item.id) }
-                        )
-                    }
+                    phaseTimeline(uiState.scheduleItems, now, dayMidnight, expandedPhases, onEventClick)
                 }
             }
         }
     }
 }
 
+/** Orbit chips: panel pills that fill with the halo when on. */
 @Composable
-fun ScheduleItemTimelineCard(
-    item: ScheduleItem,
-    currentTimeMillis: Long,
-    onClick: () -> Unit
-) {
-    val formatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
-    val startTimeStr = formatter.format(Date(item.startTime))
-    val endTimeStr = formatter.format(Date(item.endTime))
-
-    val isPast = item.endTime < currentTimeMillis
-    val isActive = currentTimeMillis in item.startTime..item.endTime
-
-    val (containerColor, contentColor, icon) = when (item) {
-        is ScheduleItem.Event -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Event)
-        is ScheduleItem.TransitTo -> Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, Icons.Rounded.DirectionsTransit)
-        is ScheduleItem.TransitHome -> Triple(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, Icons.Rounded.Home)
-        is ScheduleItem.Decompression -> Triple(MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, Icons.Rounded.SelfImprovement)
-        is ScheduleItem.MorningRoutine -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Icons.Rounded.WbSunny)
-        is ScheduleItem.MealPrepAndEat -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary, Icons.Rounded.Restaurant)
-        is ScheduleItem.StudySetup -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.secondary, Icons.Rounded.Build)
-        is ScheduleItem.DeepStudy -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Icons.Rounded.School)
-        is ScheduleItem.MicroBreak -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.FreeBreakfast)
-        is ScheduleItem.Sleep -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Bedtime)
-        is ScheduleItem.FocusBlock -> Triple(MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, Icons.Rounded.Psychology)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .alpha(if (isPast) 0.45f else 1.0f)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(78.dp).fillMaxHeight()
-        ) {
-            Text(
-                text = startTimeStr,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .width(2.5.dp)
-                    .padding(vertical = 4.dp)
-                    .background(if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Card(
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onClick() },
-            colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            shape = RoundedCornerShape(10.dp),
-            border = if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp).padding(top = 2.dp),
-                    tint = contentColor
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1.2f)
-                        )
-                        if (isActive) {
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = MaterialTheme.colorScheme.primary
-                            ) {
-                                Text(
-                                    text = "NOW",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "$startTimeStr - $endTimeStr",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        }
-    }
-}
+private fun orbitChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = com.example.kairo.ui.theme.OrbitPanel,
+    labelColor = com.example.kairo.ui.theme.OrbitStarlight,
+    iconColor = com.example.kairo.ui.theme.OrbitMuted,
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+)

@@ -5,6 +5,7 @@ import com.example.kairo.data.model.StopFinderResponse
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Query
+import retrofit2.http.QueryMap
 
 interface TfNSWApiService {
     @GET("v1/tp/trip")
@@ -20,9 +21,11 @@ interface TfNSWApiService {
         @Query("type_destination") typeDestination: String = "any",
         @Query("name_destination") nameDestination: String,
         @Query("calcNumberOfTrips") calcNumberOfTrips: Int = 1,
-        @Query("inclMOT_1") inclMOT1: String? = null,
-        @Query("inclMOT_5") inclMOT5: String? = null,
-        @Query("inclMOT_11") inclMOT11: String? = null
+        // Without this TfNSW plans from the timetable only: no real-time delays in the times it returns.
+        @Query("TfNSWTR") realtime: String = "true",
+        // Modes can only be excluded: excludedMeans=checkbox plus exclMOT_<class>=1 per mode to drop.
+        @Query("excludedMeans") excludedMeans: String? = null,
+        @QueryMap excludedModes: Map<String, String> = emptyMap()
     ): TripResponse
 
     @GET("v1/tp/stop_finder")

@@ -1,5 +1,8 @@
 package com.example.kairo.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.res.painterResource
+import com.example.kairo.ui.theme.*
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -95,11 +98,7 @@ fun UserScreen() {
             Spacer(modifier = Modifier.height(8.dp))
 
             // Supabase Account Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -109,21 +108,17 @@ fun UserScreen() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (currentUserEmail != null) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                            painter = painterResource(if (currentUserEmail != null) KairoIcons.CloudDone else KairoIcons.CloudOff),
                             contentDescription = "Cloud Status",
                             tint = if (currentUserEmail != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                         )
-                        Text(
-                            text = if (currentUserEmail != null) "Supabase Cloud Account" else "Cloud Sync & Backup",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        KairoSectionTitle("Cloud sync")
                     }
 
                     if (currentUserEmail != null) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = com.example.kairo.ui.theme.OrbitPanelDeep,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -144,7 +139,7 @@ fun UserScreen() {
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Default.CloudDone,
+                                    painter = painterResource(KairoIcons.CloudDone),
                                     contentDescription = "Logged In",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -155,46 +150,42 @@ fun UserScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Button(
+                            KairoButton(
+                                text = "Sync now",
                                 onClick = { viewModel.syncNow() },
                                 modifier = Modifier.weight(1f),
-                                enabled = !isAuthLoading
-                            ) {
-                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sync Now")
-                            }
-
-                            OutlinedButton(
+                                enabled = !isAuthLoading,
+                                primary = true
+                            )
+                            KairoButton(
+                                text = "Sign out",
                                 onClick = { viewModel.signOut() },
                                 modifier = Modifier.weight(1f),
                                 enabled = !isAuthLoading
-                            ) {
-                                Text("Sign Out")
-                            }
+                            )
                         }
                     } else {
                         Text(
-                            text = "Log in or create an account to save your settings to Supabase and keep your instance synced everywhere.",
+                            text = "Sign in to back up your settings and use them on another phone.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        OutlinedTextField(
+                        KairoTextField(
                             value = emailInput,
                             onValueChange = { emailInput = it },
-                            label = { Text("Email") },
-                            leadingIcon = { Icon(Icons.Default.Mail, contentDescription = null) },
+                            label = "Email",
+                            leadingIcon = { Icon(painterResource(KairoIcons.Mail), contentDescription = null) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        OutlinedTextField(
+                        KairoTextField(
                             value = passwordInput,
                             onValueChange = { passwordInput = it },
-                            label = { Text("Password") },
-                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                            label = "Password",
+                            leadingIcon = { Icon(painterResource(KairoIcons.Lock), contentDescription = null) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -209,47 +200,43 @@ fun UserScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Button(
+                            KairoButton(
+                                text = "Sign in",
                                 onClick = { viewModel.signIn(emailInput, passwordInput) },
                                 modifier = Modifier.weight(1f),
-                                enabled = !isAuthLoading
-                            ) {
-                                Text("Sign In")
-                            }
-
-                            OutlinedButton(
+                                enabled = !isAuthLoading,
+                                primary = true
+                            )
+                            KairoButton(
+                                text = "Create account",
                                 onClick = { viewModel.signUp(emailInput, passwordInput) },
                                 modifier = Modifier.weight(1f),
                                 enabled = !isAuthLoading
-                            ) {
-                                Text("Sign Up")
-                            }
+                            )
                         }
                     }
                 }
             }
 
             // Profile Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(32.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
                             .size(80.dp)
-                            .background(MaterialTheme.colorScheme.primary, shape = CircleShape),
+                            // Orbit avatar: your initial inside a halo ring, like the logo
+                            .background(com.example.kairo.ui.theme.OrbitPanelDeep, shape = CircleShape)
+                            .border(3.dp, MaterialTheme.colorScheme.primary, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (tempUserName.isNotBlank()) tempUserName.take(1).uppercase() else "U",
                             style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     
@@ -267,20 +254,12 @@ fun UserScreen() {
             }
 
             // Routine & Location Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
+            KairoCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text(
-                        text = "Sleep Routine",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    KairoSectionTitle("Sleep Routine")
 
                     SleepScheduleDial(
                         wakeUpTime = tempWakeUpTime,
@@ -290,7 +269,7 @@ fun UserScreen() {
                     )
 
                     Text(
-                        text = "Calculated Sleep: $calculatedSleep",
+                        text = "$calculatedSleep of sleep",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
@@ -301,7 +280,8 @@ fun UserScreen() {
             Spacer(modifier = Modifier.weight(1f))
 
             KairoButton(
-                text = "Save Profile Settings",
+                text = "Save profile",
+                primary = true,
                 onClick = { 
                     viewModel.saveUserName(tempUserName)
                     viewModel.saveRoutine(tempWakeUpTime, tempSleepTime)

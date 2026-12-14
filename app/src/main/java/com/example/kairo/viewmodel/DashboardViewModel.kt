@@ -11,6 +11,8 @@ import com.example.kairo.data.remote.RetrofitClient
 import com.example.kairo.data.repository.CommuteRepositoryImpl
 import com.example.kairo.data.repository.ScheduleRepositoryImpl
 import com.example.kairo.domain.model.CalendarEvent
+import com.example.kairo.domain.model.isAssignmentOrDeadline
+import com.example.kairo.domain.model.parseTfnswTime
 import com.example.kairo.domain.model.ScheduleItem
 import com.example.kairo.domain.repository.CommuteRepository
 import com.example.kairo.domain.usecase.CalculateCommuteUseCase
@@ -22,7 +24,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -65,6 +75,22 @@ class DashboardViewModel(
     val runningLateMins: StateFlow<Int> = _runningLateMins.asStateFlow()
 
     private var searchJob: Job? = null
+
+    private fun decodeManualEvents(json: String): List<CalendarEvent> =
+        runCatching { kotlinx.serialization.json.Json.decodeFromString<List<CalendarEvent>>(json) }.getOrDefault(emptyList())
+
+    /** Ids of events added in-app, so the detail popup can offer Delete for them only. */
+    val manualEventIds: StateFlow<Set<Long>> = preferencesManager.manualEventsFlow
+        .map { json -> decodeManualEvents(json).map { it.id }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    fun deleteManualEvent(eventId: Long) {
+        viewModelScope.launch {
+            val current = decodeManualEvents(preferencesManager.manualEventsFlow.firstOrNull() ?: "")
+            preferencesManager.saveManualEvents(kotlinx.serialization.json.Json.encodeToString(current.filter { it.id != eventId }))
+            loadSchedule()
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -154,10 +180,21 @@ class DashboardViewModel(
                 val decompressMinsVal = preferencesManager.postCommuteDecompressMinsFlow.firstOrNull()?.toLongOrNull() ?: 35L
                 val studyPrepMinsVal = preferencesManager.studyPrepBufferMinsFlow.firstOrNull()?.toLongOrNull() ?: 15L
                 val lunchMinsVal = preferencesManager.lunchDurationMinsFlow.firstOrNull()?.toLongOrNull() ?: 45L
-                val isQuickMeal = preferencesManager.quickMealModeFlow.firstOrNull() ?: false
-                val dinnerMinsVal = if (isQuickMeal) 25L else (preferencesManager.dinnerPrepAndEatMinsFlow.firstOrNull()?.toLongOrNull() ?: 60L)
                 val minStudySlotMinsVal = preferencesManager.minStudySlotMinsFlow.firstOrNull()?.toLongOrNull() ?: 35L
-                val runningLate = preferencesManager.runningLateMinsFlow.firstOrNull() ?: 0
+                val midnightCal = Calendar.getInstance().apply {
+                    timeInMillis = _selectedDateMillis.value
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val dayMidnight = midnightCal.timeInMillis
+                val nextMidnight = midnightCal.apply { add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
+                // "Running late" is about today only; don't shift other days you browse to.
+                val isToday = System.currentTimeMillis() in dayMidnight until nextMidnight
+                val runningLate = if (isToday) preferencesManager.runningLateMinsFlow.firstOrNull() ?: 0 else 0
+                val isQuickMeal = isToday && preferencesManager.quickMealModeFlow.firstOrNull() == true
+                val dinnerMinsVal = if (isQuickMeal) 25L else (preferencesManager.dinnerPrepAndEatMinsFlow.firstOrNull()?.toLongOrNull() ?: 60L)
 
                 val wakeParts = wakeStr.split(":").map { it.toIntOrNull() ?: 0 }
                 val sleepParts = sleepStr.split(":").map { it.toIntOrNull() ?: 0 }
@@ -191,15 +228,20 @@ class DashboardViewModel(
                 val queryStart = baseDayStart - (4 * 60 * 60 * 1000L)
                 val queryEnd = nextDayStart + (12 * 60 * 60 * 1000L)
 
-                val events = scheduleRepository.getEvents(queryStart, queryEnd)
+                val events = coroutineScope {
+                    // Find TfNSW stops for your saved places while the calendars download.
+                    launch {
+                        commuteRepository.prefetchPlaces(
+                            listOf(preferencesManager.homeLocationFlow, preferencesManager.workLocationFlow, preferencesManager.collegeLocationFlow)
+                                .mapNotNull { it.firstOrNull()?.takeIf(String::isNotBlank) }
+                        )
+                    }
+                    scheduleRepository.getEvents(queryStart, queryEnd)
+                }
                 
-                val manualEventsJson = preferencesManager.manualEventsFlow.firstOrNull() ?: ""
-                val manualEvents = try {
-                    if (manualEventsJson.isNotBlank()) kotlinx.serialization.json.Json.decodeFromString<List<CalendarEvent>>(manualEventsJson) else emptyList()
-                } catch(e: Exception) { emptyList() }
-                
-                val dayEvents = (events + manualEvents).filter {
-                    it.startTime >= dayStart && it.startTime < nextDayStart
+                // Manual events are included (and location-resolved) by the repository.
+                val dayEvents = events.filter {
+                    it.startTime >= dayMidnight && it.startTime < nextMidnight
                 }.sortedBy { it.startTime }
 
                 val maxEventEnd = dayEvents.maxOfOrNull { it.endTime } ?: 0L
@@ -213,9 +255,11 @@ class DashboardViewModel(
                     set(Calendar.SECOND, 0)
                 }.timeInMillis
 
-                val lateShiftEvent = dayEvents.firstOrNull { it.endTime >= cal21 || (it.startTime >= cal21 - (4 * 60 * 60 * 1000L) && it.title.contains("Work|Shift|Class", ignoreCase = true)) }
+                val lateShiftEvent = dayEvents.firstOrNull { it.endTime >= cal21 || (it.startTime >= cal21 - (4 * 60 * 60 * 1000L) && Regex("Work|Shift|Class", RegexOption.IGNORE_CASE).containsMatchIn(it.title)) }
                 val hasLateShift = lateShiftEvent != null
                 val lateShiftStart = lateShiftEvent?.startTime ?: Long.MAX_VALUE
+                // Dinner and pre-shift rest only belong in the hours right before a late shift, not all day.
+                val preShiftWindowStart = lateShiftStart - (3 * 60 * 60 * 1000L)
 
                 val homeLocation = preferencesManager.homeLocationFlow.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Home"
                 val workLocation = preferencesManager.workLocationFlow.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -247,20 +291,39 @@ class DashboardViewModel(
                 val pomodoroBreakMillis = maxOf(0L, preferencesManager.pomodoroBreakDurationFlow.firstOrNull()?.toLongOrNull() ?: 15L) * 60 * 1000L
 
                 val items = mutableListOf<ScheduleItem>()
+                // Next event that has a place, and whether you'd stay out rather than go home before it.
+                fun nextLocated(i: Int) = mappedEvents.drop(i + 1).firstOrNull { !it.location.isNullOrBlank() }
+                fun staysOutAfter(i: Int): Boolean {
+                    val next = nextLocated(i) ?: return false
+                    return next.location != homeLocation && next.startTime - mappedEvents[i].endTime < 3 * 60 * 60 * 1000L
+                }
+
+                // Ask TfNSW for every trip of the day at once. The loop below then gets each answer from the
+                // commute cache instead of waiting for them one by one; any trip not guessed here is fetched there.
+                coroutineScope {
+                    val trips = mutableListOf<Triple<String, String, Pair<Long, String>>>()
+                    var at = homeLocation
+                    mappedEvents.forEachIndexed { i, event ->
+                        val loc = event.location
+                        if (!loc.isNullOrBlank() && loc != at) {
+                            trips += Triple(at, loc, event.startTime to "arr")
+                            at = loc
+                        }
+                        if (!loc.isNullOrBlank() && loc != homeLocation && !staysOutAfter(i)) {
+                            trips += Triple(loc, homeLocation, event.endTime to "dep")
+                            at = homeLocation
+                        }
+                    }
+                    // TfNSW allows 5 requests a second; 4 trips in flight stays under it.
+                    val gate = Semaphore(4)
+                    trips.map { (from, to, time) ->
+                        async { gate.withPermit { calculateCommuteUseCase(from, to, time.first, time.second, transportMode) } }
+                    }.awaitAll()
+                }
+
                 var lastLocation = homeLocation
                 var prevOccupiedEndTime = dayStart
 
-                fun parseIsoTime(isoStr: String?): Long? {
-                    if (isoStr.isNullOrBlank()) return null
-                    return try {
-                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-                            timeZone = java.util.TimeZone.getTimeZone("UTC")
-                        }
-                        sdf.parse(isoStr)?.time
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
 
                 for (i in mappedEvents.indices) {
                     val event = mappedEvents[i]
@@ -276,8 +339,8 @@ class DashboardViewModel(
                         )
 
                         if (commuteResult != null && commuteResult.durationMillis > 0) {
-                            val firstLegStart = commuteResult.legs.firstOrNull()?.departureTime?.let { parseIsoTime(it) }
-                            val lastLegEnd = commuteResult.legs.lastOrNull()?.arrivalTime?.let { parseIsoTime(it) }
+                            val firstLegStart = commuteResult.legs.firstOrNull()?.departureTime?.let { parseTfnswTime(it) }
+                            val lastLegEnd = commuteResult.legs.lastOrNull()?.arrivalTime?.let { parseTfnswTime(it) }
 
                             val transitStart = firstLegStart ?: (event.startTime - commuteResult.durationMillis)
                             val transitEnd = lastLegEnd ?: event.startTime
@@ -290,7 +353,7 @@ class DashboardViewModel(
                                                       event.title.contains("Class", ignoreCase = true)
 
                                 val desiredGetReadyDuration = if (isWorkOrCollege) 45 * 60 * 1000L else 15 * 60 * 1000L
-                                val getReadyTitle = if (isWorkOrCollege) "Get Ready to Leave" else "Quick Prep"
+                                val getReadyTitle = if (isWorkOrCollege) "Get ready" else "Quick prep"
 
                                 val availablePrepTime = transitStart - maxOf(prevOccupiedEndTime, dayStart)
                                 if (availablePrepTime > 0) {
@@ -315,7 +378,7 @@ class DashboardViewModel(
                                     items.add(
                                         ScheduleItem.FocusBlock(
                                             id = "buffer_${event.eventId}",
-                                            title = "Buffer to Transit",
+                                            title = "Head to the stop",
                                             startTime = bufferStart,
                                             endTime = transitStart,
                                             suggestedActivities = listOf("Walk to transit stop")
@@ -328,7 +391,7 @@ class DashboardViewModel(
                             items.add(
                                 ScheduleItem.TransitTo(
                                     id = "transit_to_${event.eventId}",
-                                    title = "Commute to ${eventLoc.take(15)}",
+                                    title = "To ${eventLoc.substringBefore(',').take(24)}",
                                     startTime = transitStart,
                                     endTime = transitEnd,
                                     origin = lastLocation,
@@ -355,11 +418,12 @@ class DashboardViewModel(
                                 description = event.description
                             )
                         )
-                        prevOccupiedEndTime = event.endTime
+                        prevOccupiedEndTime = maxOf(prevOccupiedEndTime, event.endTime)
                     }
 
-                    if (!eventLoc.isNullOrBlank() && eventLoc != homeLocation) {
-                        val nextEventWithLoc = mappedEvents.drop(i + 1).firstOrNull { !it.location.isNullOrBlank() }
+                    val nextEventWithLoc = nextLocated(i)
+                    // Stay out between close events instead of commuting home and straight back out.
+                    if (!eventLoc.isNullOrBlank() && eventLoc != homeLocation && !staysOutAfter(i)) {
                         val nextStartTime = nextEventWithLoc?.startTime ?: dayEnd
 
                         val commuteHomeResult = calculateCommuteUseCase(
@@ -371,8 +435,8 @@ class DashboardViewModel(
                         )
 
                         if (commuteHomeResult != null && commuteHomeResult.durationMillis > 0) {
-                            val homeFirstLegStart = commuteHomeResult.legs.firstOrNull()?.departureTime?.let { parseIsoTime(it) }
-                            val homeLastLegEnd = commuteHomeResult.legs.lastOrNull()?.arrivalTime?.let { parseIsoTime(it) }
+                            val homeFirstLegStart = commuteHomeResult.legs.firstOrNull()?.departureTime?.let { parseTfnswTime(it) }
+                            val homeLastLegEnd = commuteHomeResult.legs.lastOrNull()?.arrivalTime?.let { parseTfnswTime(it) }
 
                             val commuteHomeStart = homeFirstLegStart ?: event.endTime
                             val commuteHomeEnd = homeLastLegEnd ?: (commuteHomeStart + commuteHomeResult.durationMillis)
@@ -380,7 +444,7 @@ class DashboardViewModel(
                             items.add(
                                 ScheduleItem.TransitHome(
                                     id = "transit_home_${event.eventId}",
-                                    title = "Commute Home",
+                                    title = "Home",
                                     startTime = commuteHomeStart,
                                     endTime = commuteHomeEnd,
                                     origin = eventLoc,
@@ -402,10 +466,10 @@ class DashboardViewModel(
                                 items.add(
                                     ScheduleItem.Decompression(
                                         id = "decompress_${event.eventId}",
-                                        title = "Post-Commute Decompression",
+                                        title = "Unwind at home",
                                         startTime = commuteHomeEnd,
                                         endTime = commuteHomeEnd + decompressDuration,
-                                        description = "Arrive home, shower, change clothes & unwind"
+                                        description = "Shower, change and switch off"
                                     )
                                 )
                                 prevOccupiedEndTime = commuteHomeEnd + decompressDuration
@@ -431,7 +495,7 @@ class DashboardViewModel(
                         0,
                         ScheduleItem.MorningRoutine(
                             id = "morning_routine",
-                            title = "Morning Routine & Breakfast",
+                            title = "Morning routine",
                             startTime = dayStart,
                             endTime = dayStart + actualMorningDuration,
                             activities = listOf("Shower & hygiene", "Healthy breakfast", "Hydrate & plan day")
@@ -475,7 +539,7 @@ class DashboardViewModel(
                 
                 val collegeUrl = preferencesManager.collegeCalendarUrlFlow.firstOrNull() ?: ""
                 val collegeEvents = if (collegeUrl.isNotBlank()) ICalDataSource().fetchEvents(collegeUrl) else emptyList()
-                val allMilestones = customMilestones + collegeEvents.map { Milestone(it.id.toString(), it.title) }
+                val allMilestones = customMilestones + collegeEvents.filter { it.isAssignmentOrDeadline() }.map { Milestone(it.id.toString(), it.title) }
 
                 val bookmarkedTasks = allMilestones
                     .filter { mainGoalIds.contains(it.id) && !completedIds.contains(it.id) }
@@ -518,7 +582,7 @@ class DashboardViewModel(
                                 gapFilledItems.add(
                                     ScheduleItem.MealPrepAndEat(
                                         id = "lunch_anchor_${gapIndex++}",
-                                        title = "Lunch & Reset",
+                                        title = "Lunch",
                                         startTime = chunkStart,
                                         endTime = lunchEnd,
                                         mealType = "Lunch"
@@ -530,10 +594,10 @@ class DashboardViewModel(
                             }
 
                             // Dinner Anchor Check (MUST be before late shift starts!)
-                            if (!dinnerScheduled && chunkStart < lateShiftStart && (hasLateShift || (chunkStart >= calDinnerStart - (30 * 60 * 1000L) && chunkStart <= calDinnerStart + (120 * 60 * 1000L)))) {
+                            if (!dinnerScheduled && chunkStart < lateShiftStart && ((hasLateShift && chunkStart >= preShiftWindowStart) || (chunkStart >= calDinnerStart - (30 * 60 * 1000L) && chunkStart <= calDinnerStart + (120 * 60 * 1000L)))) {
                                 val dinnerMillis = minOf(dinnerMinsVal * 60 * 1000L, remainingGap)
                                 val dinnerEnd = chunkStart + dinnerMillis
-                                val dinnerTitle = if (hasLateShift) "Dinner & Meal Prep before Shift" else if (isQuickMeal) "Quick Dinner / Leftovers" else "Meal Prep, Dinner & Cleanup"
+                                val dinnerTitle = if (hasLateShift) "Dinner before your shift" else if (isQuickMeal) "Quick dinner" else "Dinner"
                                 gapFilledItems.add(
                                     ScheduleItem.MealPrepAndEat(
                                         id = "dinner_anchor_${gapIndex++}",
@@ -549,14 +613,14 @@ class DashboardViewModel(
                             }
 
                             // IF HAS LATE SHIFT AND chunkStart < lateShiftStart: Pre-Shift Rest & Prep
-                            if (hasLateShift && chunkStart < lateShiftStart) {
+                            if (hasLateShift && chunkStart >= preShiftWindowStart && chunkStart < lateShiftStart) {
                                 gapFilledItems.add(
                                     ScheduleItem.MicroBreak(
                                         id = "pre_shift_rest_${gapIndex++}",
-                                        title = "Pre-Shift Rest & Prep",
+                                        title = "Rest before your shift",
                                         startTime = chunkStart,
                                         endTime = gapEnd,
-                                        description = "Unwind, hydrate & prepare for evening work"
+                                        description = "Eat, rest and get ready for work"
                                     )
                                 )
                                 chunkStart = gapEnd
@@ -567,10 +631,10 @@ class DashboardViewModel(
                                 gapFilledItems.add(
                                     ScheduleItem.MicroBreak(
                                         id = "micro_break_${gapIndex++}",
-                                        title = "Micro Break",
+                                        title = "Short break",
                                         startTime = chunkStart,
                                         endTime = gapEnd,
-                                        description = "Short break, stretch & hydrate"
+                                        description = "Stretch and get some water"
                                     )
                                 )
                                 chunkStart = gapEnd
@@ -582,10 +646,10 @@ class DashboardViewModel(
                                     gapFilledItems.add(
                                         ScheduleItem.StudySetup(
                                             id = "study_setup_${gapIndex++}",
-                                            title = "Workspace Prep",
+                                            title = "Set up to study",
                                             startTime = chunkStart,
                                             endTime = setupEnd,
-                                            description = "Clear workspace, open notes & grab water"
+                                            description = "Clear the desk, open your notes"
                                         )
                                     )
                                     chunkStart = setupEnd
@@ -599,7 +663,7 @@ class DashboardViewModel(
                                     val t = bookmarkedTasks[bookmarkedIndex % bookmarkedTasks.size]
                                     bookmarkedIndex++
                                     t
-                                } else "Deep Study & Assignment Work"
+                                } else "Study"
 
                                 gapFilledItems.add(
                                     ScheduleItem.DeepStudy(
@@ -622,7 +686,7 @@ class DashboardViewModel(
                                             title = "Break",
                                             startTime = chunkStart,
                                             endTime = breakEnd,
-                                            description = "Rest eyes, walk around & hydrate"
+                                            description = "Look away from the screen, walk around"
                                         )
                                     )
                                     chunkStart = breakEnd
@@ -645,10 +709,10 @@ class DashboardViewModel(
                     gapFilledItems.add(
                         ScheduleItem.Sleep(
                             id = "evening_wind_down",
-                            title = "Evening Wind Down",
+                            title = "Wind down",
                             startTime = finalWindDownStart,
                             endTime = dayEnd,
-                            description = "Unwind, prepare for tomorrow, no screens"
+                            description = "Get ready for tomorrow, screens off"
                         )
                     )
                 }
@@ -656,7 +720,7 @@ class DashboardViewModel(
                 // Final Pass: Ensure strict non-overlap invariant
                 gapFilledItems.sortBy { it.startTime }
                 val finalItems = mutableListOf<ScheduleItem>()
-                var timelineCursor = dayStart
+                var timelineCursor = Long.MIN_VALUE // events before wake-up are real; keep them
 
                 for (item in gapFilledItems) {
                     if (item.startTime < timelineCursor) {
@@ -685,6 +749,8 @@ class DashboardViewModel(
                     isLoading = false,
                     scheduleItems = finalItems.sortedBy { it.startTime }
                 )
+                // Today's plan drives the "leave now" reminder for the next trip.
+                if (isToday) com.example.kairo.notifications.LeaveReminder.schedule(getApplication(), finalItems)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -716,8 +782,10 @@ class DashboardViewModel(
 
             val homeLoc = preferencesManager.homeLocationFlow.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Home"
             val finalLocation = if (isTeamsMeeting) homeLoc else trimmedLoc
+            // "Home"/"Work"/"College"/"Campus" are kept as words and resolved to your saved places when the schedule loads.
+            val isSavedPlaceAlias = listOf("Home", "Work", "College", "Campus").any { finalLocation.equals(it, ignoreCase = true) }
 
-            if (!isTeamsMeeting && finalLocation.isNotBlank() && !finalLocation.equals("Home", ignoreCase = true)) {
+            if (!isTeamsMeeting && finalLocation.isNotBlank() && !isSavedPlaceAlias) {
                 val isValid = commuteRepository.validateLocation(finalLocation)
                 if (!isValid) {
                     _addEventError.value = "Error: Invalid Location according to TfNSW."
@@ -727,9 +795,7 @@ class DashboardViewModel(
             }
 
             val currentJson = preferencesManager.manualEventsFlow.firstOrNull() ?: ""
-            val currentList = try {
-                if (currentJson.isNotBlank()) kotlinx.serialization.json.Json.decodeFromString<List<CalendarEvent>>(currentJson) else emptyList()
-            } catch(e: Exception) { emptyList() }
+            val currentList = decodeManualEvents(currentJson)
             
             val newEvent = CalendarEvent(
                 id = System.currentTimeMillis(),

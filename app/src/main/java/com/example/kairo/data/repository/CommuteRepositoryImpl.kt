@@ -5,12 +5,37 @@ import com.example.kairo.data.remote.TfNSWApiService
 import com.example.kairo.domain.model.CommuteResult
 import com.example.kairo.domain.model.TransitLeg
 import com.example.kairo.domain.repository.CommuteRepository
+import kotlinx.coroutines.launch
 
 class CommuteRepositoryImpl(
     private val apiService: TfNSWApiService
 ) : CommuteRepository {
 
-    private val commuteCache = mutableMapOf<String, CommuteResult>()
+    // Concurrent: the dashboard plans a day's trips in parallel.
+    private val commuteCache = java.util.concurrent.ConcurrentHashMap<String, CommuteResult>()
+    // One lookup per place, shared: parallel trips asking for the same stop wait on the same request.
+    private val stopIds = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String?>>()
+
+    /** Stop-finder id for a place name; prefers TfNSW's isBest match over list order. Null if nothing matches. */
+    private suspend fun resolveStopId(name: String): String? {
+        val mine = kotlinx.coroutines.CompletableDeferred<String?>()
+        stopIds.putIfAbsent(name, mine)?.let { return it.await() }
+        return try {
+            val locations = apiService.findStop(authHeader = "apikey ${BuildConfig.TFNSW_API_KEY}", nameSf = name).locations
+            val id = (locations?.firstOrNull { it.isBest == true } ?: locations?.firstOrNull())?.id
+            if (id == null) stopIds.remove(name, mine) // don't remember "not found": a later fix to the place should work
+            mine.complete(id)
+            id
+        } catch (e: Exception) {
+            stopIds.remove(name, mine)
+            mine.completeExceptionally(e)
+            throw e
+        }
+    }
+
+    override suspend fun prefetchPlaces(names: List<String>) = kotlinx.coroutines.coroutineScope {
+        names.distinct().forEach { name -> launch { runCatching { resolveStopId(name) } } }
+    }
     override suspend fun getCommuteDuration(
         originName: String,
         destinationName: String,
@@ -23,22 +48,19 @@ class CommuteRepositoryImpl(
         commuteCache[cacheKey]?.let { return it }
 
         return try {
-            val originResponse = apiService.findStop(
-                authHeader = "apikey ${BuildConfig.TFNSW_API_KEY}",
-                nameSf = originName
-            )
-            val originId = originResponse.locations?.firstOrNull()?.id ?: originName
+            // Don't send unresolvable free text (e.g. a store code) to the trip planner; it guesses badly.
+            val originId = resolveStopId(originName)
+            val destId = resolveStopId(destinationName)
+            if (originId == null || destId == null) {
+                android.util.Log.w("CommuteRepo", "TfNSW couldn't find '${if (originId == null) originName else destinationName}'")
+                return null
+            }
 
-            val destResponse = apiService.findStop(
-                authHeader = "apikey ${BuildConfig.TFNSW_API_KEY}",
-                nameSf = destinationName
-            )
-            val destId = destResponse.locations?.firstOrNull()?.id ?: destinationName
-
-            val (incl1, incl5, incl11) = when (transportMode) {
-                "Train Only" -> Triple("on", "off", "off")
-                "Bus Only" -> Triple("off", "on", "off")
-                else -> Triple(null, null, null)
+            // TfNSW mode classes: 1 train, 2 metro, 4 light rail, 5 bus, 7 coach, 9 ferry, 11 school bus.
+            val excluded = when (transportMode) {
+                "Train Only" -> listOf(4, 5, 7, 9, 11)
+                "Bus Only" -> listOf(1, 2, 4, 9)
+                else -> emptyList()
             }
 
             val response = apiService.getTripPlan(
@@ -48,9 +70,8 @@ class CommuteRepositoryImpl(
                 depArrMacro = depArrMacro,
                 nameOrigin = originId,
                 nameDestination = destId,
-                inclMOT1 = incl1,
-                inclMOT5 = incl5,
-                inclMOT11 = incl11
+                excludedMeans = if (excluded.isEmpty()) null else "checkbox",
+                excludedModes = excluded.associate { "exclMOT_$it" to "1" }
             )
             
             val firstJourney = response.journeys?.firstOrNull()
@@ -68,11 +89,13 @@ class CommuteRepositoryImpl(
                 val typeClass = leg.transportation?.product?.productClass
                 val typeStr = when (typeClass) {
                     1 -> "Train"
+                    2 -> "Metro"
+                    4 -> "Light Rail"
                     5 -> "Bus"
                     7 -> "Coach"
                     9 -> "Ferry"
-                    11 -> "Light Rail"
-                    99 -> "Walk"
+                    11 -> "School Bus"
+                    99, 100 -> "Walk"
                     else -> "Transit"
                 }
                 
@@ -89,7 +112,9 @@ class CommuteRepositoryImpl(
                     transportationType = typeStr,
                     durationMillis = durationMillis,
                     originPlatform = originPlatform,
-                    destinationPlatform = destPlatform
+                    destinationPlatform = destPlatform,
+                    lineCode = leg.transportation?.disassembledName,
+                    towards = leg.transportation?.destination?.name
                 )
             } ?: emptyList()
 

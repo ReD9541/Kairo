@@ -1,176 +1,75 @@
-# ⏳ Kairo
+# Kairo
 
-<p align="center">
-  <strong>An intelligent, circadian-aware daily schedule and transit orchestrator for Android.</strong>
-</p>
+Kairo is an Android day planner for people whose days are shaped by public transport. It reads your calendars and work roster, plans every trip with Transport for NSW, and fills the gaps around them with study, meals and rest.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
-  <img src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
-  <img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Compose" />
-  <img src="https://img.shields.io/badge/Backend-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" />
-  <img src="https://img.shields.io/badge/Transit_API-TfNSW-002664?style=for-the-badge" alt="TfNSW" />
-  <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License" />
-</p>
+## What it does
 
----
+**Plans your day around fixed commitments.** Events come from your phone's calendar and from iCal feeds (work roster, college timetable, personal). Repeating events, cancelled sessions and all-day items are handled. Kairo adds a morning routine, meals, study blocks and wind-down around them, and shows the day as Morning, Afternoon and Evening.
 
-## 📖 Overview
+**Plans the trips between them.** Each trip is planned with the TfNSW Trip Planner using live times: departure, platform, line and transfers. Trips show the way Google Maps and Opal do, with line badges and a stop-by-stop itinerary.
 
-**Kairo** bridges the gap between rigid calendar appointments and the fluid realities of human life. Traditional calendar apps tell you *when* an event is, but they ignore the essential human routines around it—transit delays, meal preparation, decompression after a long commute, and structured focus sessions.
+**Tells you when to leave.** Fifteen minutes before a trip, Kairo re-checks it with live data. If a delay moves your departure, you're told the new leave time. "Start trip" shows progress on the lock screen (a Live Update on Android 16).
 
-Designed with a cosmic dark aesthetic and built 100% in **Jetpack Compose**, Kairo reads your local and remote calendar schedules, queries real-time public transit feeds (Transport for NSW), detects open time gaps, and automatically crafts a balanced, human-friendly daily schedule tailored to your circadian rhythm.
+**Keeps track of deadlines.** Assignments from your college calendar appear in Milestones. Starred milestones become the titles of your study blocks.
 
----
+**Adapts when the day slips.** "Quick meal" and "Running late" adjust today only and reset at midnight.
 
-## ✨ Key Features
+**Syncs settings.** Signing in backs up your places, calendars and routine to Supabase. The newest copy wins when two devices disagree.
 
-### 🧠 Circadian-Aware Routine Engine
-* **Interactive Sleep Schedule Dial**: Set your ideal wake-up and bedtime hours with a circular gesture dial.
-* **Morning & Evening Buffers**: Generates realistic morning routines (hygiene, breakfast, mindset) and evening wind-down blocks.
-* **Meal Planning**: Automatically schedules dedicated lunch and dinner preparation & eating windows.
-* **Decompression Blocks**: Automatically inserts buffer periods after commutes so you arrive home, relax, and transition smoothly.
+## Design
 
-### 🚆 Real-Time Transit & Commute Intelligence
-* **Live TfNSW Integration**: Integrates directly with Transport for NSW Open Data API to compute precise travel itineraries (Train, Metro, Bus, Light Rail, and Ferry).
-* **Location Overrides**: Set custom home, work, and campus/college locations to ensure accurate trip routing.
-* **Dynamic Commute Legs**: Inspect step-by-step transit legs, departure platforms, and transfer windows.
-* **Mode Filtering**: Filter transit preferences (e.g. *All Public Transport*, *Train Only*, *Bus Only*).
+Every screen is built from the same pieces in `ui/theme`:
 
-### 📅 Multi-Source Calendar Synchronization
-* **Local Android Calendar**: Reads device calendars with runtime permission handling.
-* **Remote iCal (.ics) Feeds**: Seamlessly parse work, university/college, and personal subscription feeds.
-* **RFC 5545 Compliance**: Full line unfolding, timezone normalization, and recurring event (`RRULE`) expansion.
-* **Smart Event Filtering**: Intelligently separates deadlines and assignments from fixed time commitments.
+- `KairoPageHeader`: the mark and one Genos title, at the top of every page
+- `KairoCard`, `KairoSectionTitle`, `KairoButton`, `KairoTextField`: one style each
+- `KairoIcons`: Kairo's own icon set (`res/drawable/ic_k_*`, 24 grid, 2-unit round stroke)
+- Colours by meaning: events cyan, trips gold, study violet, meals coral, routine mint, rest slate. Train, Metro, bus, light rail and ferry use Sydney's own line colours.
+- Solid outlines are your commitments; dashed outlines are Kairo's suggestions.
 
-### ⏱️ Smart Focus & Study Blocks
-* **Schedule Gap Detection**: Analyzes schedule intervals and converts free time into structured deep-work blocks.
-* **Built-in Pomodoro Rhythm**: Configurable focus sessions (default: 90 mins) and micro-breaks (default: 15 mins).
-* **Study Prep Buffers**: Adds quick setup periods before deep work sessions to ensure mental readiness.
+## Built with
 
-### ⚡ Real-Life Agility
-* **Quick Meal Mode**: Shorten meal prep time when you're in a rush to save schedule space.
-* **Running Late Offsets**: Running behind schedule? Shift future routine activities forward with a single tap without scrambling your day.
+Kotlin, Jetpack Compose (Material 3), Coroutines and Flow, DataStore, Retrofit with Moshi, the TfNSW Trip Planner API, and Supabase (Auth and Postgrest).
 
-### ☁️ Cloud Sync & Account Management
-* **Supabase Authentication**: Secure user sign-up and sign-in.
-* **Settings & Routine Cloud Backup**: Synchronize routine lengths, transit configurations, and milestone progress across your devices.
+## Getting started
 
----
+Requirements: Android Studio (recent), JDK 17, Android SDK 37 (minimum API 24).
 
-## 🏛️ Architecture & Tech Stack
-
-Kairo is built following **Clean Architecture** principles and the modern **MVI/MVVM** reactive UI pattern:
-
-```
-┌────────────────────────────────────────────────────────┐
-│                   Presentation Layer                   │
-│       Jetpack Compose (Material 3) + StateFlow         │
-│  DashboardScreen | EventDetail | Settings | Milestone  │
-└───────────────────────────┬────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────┐
-│                       Domain Layer                     │
-│      Use Cases + Domain Models + Repository Interfaces │
-│  CalculateCommuteUseCase | FindScheduleGapsUseCase     │
-└───────────────────────────┬────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────┐
-│                        Data Layer                      │
-│   DataStore | Supabase Client | Retrofit (TfNSW API)   │
-│   CalendarProviderDataSource | ICalDataSource (RRULE)  │
-└────────────────────────────────────────────────────────┘
-```
-
-### Core Technologies
-
-| Technology | Purpose |
-| :--- | :--- |
-| **Kotlin 2.0** | Primary language, modern coroutines, and type-safe serialization |
-| **Jetpack Compose (Material 3)** | Declarative, dynamic UI with custom canvas animations |
-| **Kotlin Coroutines & Flow** | Asynchronous operations and reactive data streams |
-| **Navigation 3 / Compose Nav** | Flexible, type-safe screen navigation |
-| **DataStore Preferences** | Local reactive storage for user configurations and preferences |
-| **Retrofit 2 & OkHttp** | REST API consumption with Moshi JSON code generation |
-| **Transport for NSW (TfNSW) API** | Real-time transit journey planning and public transport routing |
-| **Supabase (Auth & Postgrest)** | Cloud authentication, remote user settings, and profile synchronization |
-| **Room Database** | Offline caching and persistent storage |
-| **Accompanist Permissions** | Seamless runtime permission requests for calendar access |
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-* **Android Studio**: Ladybug (2024.2.1) or newer
-* **JDK**: Version 11 or 17
-* **Android SDK**: Target API 37 (Minimum API 24)
-
-### 1. Clone the Repository
 ```bash
 git clone https://github.com/ReD9541/Kairo.git
 cd Kairo
 ```
 
-### 2. Configure Local Properties
-Create or edit `local.properties` in the project root to configure your API keys:
+Add your keys to `local.properties` in the project root:
 
 ```properties
-# Android SDK location
 sdk.dir=/path/to/your/Android/sdk
 
-# Transport for NSW API Key (Sign up at https://opendata.transport.nsw.gov.au/)
-TFNSW_API_KEY=your_tfnsw_api_key_here
+# Free key from https://opendata.transport.nsw.gov.au/
+TFNSW_API_KEY=your_tfnsw_api_key
 
-# Supabase Configuration
 SUPABASE_URL=https://your-project-id.supabase.co
-SUPABASE_ANON_KEY=your_supabase_anon_key_here
+SUPABASE_ANON_KEY=your_supabase_anon_key
 ```
 
-> [!NOTE]
-> If `TFNSW_API_KEY` is left blank, Kairo will use fallback transit calculations without failing.
-
-### 3. Build & Run
-Open the project in Android Studio or compile using Gradle:
+Without a TfNSW key, the schedule still builds but trips aren't planned.
 
 ```bash
-# Build debug APK
-./gradlew assembleDebug
-
-# Run unit tests
-./gradlew test
+./gradlew assembleDebug   # build
+./gradlew test            # unit tests
 ```
 
----
+## Permissions and data
 
+| Permission | Why |
+| --- | --- |
+| `INTERNET` | Trip planning (TfNSW), calendar feeds, settings sync (Supabase) |
+| `READ_CALENDAR` | Read events from calendars on your phone |
+| `POST_NOTIFICATIONS` | Leave-now reminders and delay alerts |
+| `SCHEDULE_EXACT_ALARM` | Fire the leave-now reminder on time |
+| `POST_PROMOTED_NOTIFICATIONS` | Show trip progress on the lock screen (Android 16+) |
 
-## 🔒 Permissions & Security
+What leaves your phone: the places you plan trips between go to TfNSW. If you sign in, your settings (including your saved places and calendar feed links) are stored in your Supabase account. Calendar events themselves are read on the phone and not uploaded.
 
-Kairo requires minimal permissions strictly necessary for its features:
-* `android.permission.INTERNET`: Required for fetching real-time TfNSW transit schedules and syncing with Supabase.
-* `android.permission.READ_CALENDAR`: Optional runtime permission used only to read your local calendar events so Kairo can build your schedule around them.
+## Contributing
 
-Your calendar data is processed locally on-device and is never shared with third parties.
-
----
-
-## 🤝 Contributing
-
-Contributions, feedback, and ideas are welcome!
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
----
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
-
----
-
-<p align="center">
-  Crafted with care for balanced living & productive flow.
-</p>
+Issues and pull requests are welcome. Run `./gradlew test` before opening a pull request.
