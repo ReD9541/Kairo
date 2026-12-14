@@ -1,0 +1,312 @@
+package com.example.kairo.notifications
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.app.NotificationCompat
+import com.example.kairo.MainActivity
+import com.example.kairo.R
+import com.example.kairo.data.PreferencesManager
+import com.example.kairo.data.remote.RetrofitClient
+import com.example.kairo.data.repository.CommuteRepositoryImpl
+import com.example.kairo.domain.model.ScheduleItem
+import com.example.kairo.domain.model.TransitLeg
+import com.example.kairo.domain.model.parseTfnswTime
+import com.example.kairo.domain.usecase.CalculateCommuteUseCase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Date
+import kotlin.math.abs
+
+/**
+ * "Leave now" for the next trip of today's plan:
+ * 1. [schedule] arms one alarm [LEAD_MILLIS] before departure (called whenever today's schedule loads).
+ * 2. When it fires, the trip is re-planned with TfNSW real-time data; if the leave time moved,
+ *    a delay alert says so. Then the leave reminder shows a live countdown and a "Start trip" button.
+ * 3. "Start trip" shows trip progress: a promoted Live Update on Android 16+, an ongoing notification before that.
+ *
+ * Everything the alarms need travels in the intent extras, so nothing here depends on the app being open.
+ */
+object LeaveReminder {
+    const val LEAD_MILLIS = 15 * 60 * 1000L
+
+    const val ACTION_REMIND = "com.example.kairo.action.REMIND_LEAVE"
+    const val ACTION_START_TRIP = "com.example.kairo.action.START_TRIP"
+    const val ACTION_TRIP_TICK = "com.example.kairo.action.TRIP_TICK"
+
+    private const val CHANNEL_ID = "leave_reminders"
+    private const val NOTIF_LEAVE = 1001
+    private const val NOTIF_DELAY = 1002
+    private const val NOTIF_TRIP = 1003
+    private const val REQ_REMIND = 0
+    private const val REQ_START = 1
+    private const val REQ_TICK = 2
+
+    private const val X_TITLE = "title"
+    private const val X_ORIGIN = "origin"
+    private const val X_DEST = "dest"
+    private const val X_LEAVE = "leave"
+    private const val X_ARRIVE = "arrive"
+    private const val X_PLAN_TIME = "plan_time"
+    private const val X_PLAN_MACRO = "plan_macro"
+    private const val X_LEG_TYPES = "leg_types"
+    private const val X_LEG_PLATFORMS = "leg_platforms"
+    private const val X_LEG_MILLIS = "leg_millis"
+
+    fun schedule(context: Context, items: List<ScheduleItem>, now: Long = System.currentTimeMillis()) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val fired = prefs(context).getString(KEY_FIRED, null)
+        // The next trip still ahead whose reminder hasn't fired yet, so reloading the app doesn't re-alert.
+        val extras = items.sortedBy { it.startTime }
+            .filter { it.startTime > now }
+            .firstNotNullOfOrNull { trip -> tripExtras(trip, items)?.takeIf { tripKey(it) != fired } }
+
+        val intent = Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_REMIND)
+        if (extras == null) {
+            alarms.cancel(broadcast(context, REQ_REMIND, intent))
+            return
+        }
+        intent.putExtras(extras)
+        setAlarm(alarms, maxOf(now, extras.getLong(X_LEAVE) - LEAD_MILLIS), broadcast(context, REQ_REMIND, intent))
+    }
+
+    private fun tripExtras(trip: ScheduleItem, items: List<ScheduleItem>): Bundle? {
+        val (origin, dest, legs) = when (trip) {
+            is ScheduleItem.TransitTo -> Triple(trip.origin, trip.destination, trip.legs)
+            is ScheduleItem.TransitHome -> Triple(trip.origin, trip.destination, trip.legs)
+            else -> return null
+        }
+        val goingHome = trip is ScheduleItem.TransitHome
+        val event = items.filterIsInstance<ScheduleItem.Event>().firstOrNull { it.startTime >= trip.endTime - 60_000L }
+        return Bundle().apply {
+            putString(X_TITLE, if (goingHome) "home" else event?.title ?: dest)
+            putString(X_ORIGIN, origin)
+            putString(X_DEST, dest)
+            putLong(X_LEAVE, trip.startTime)
+            putLong(X_ARRIVE, trip.endTime)
+            // Re-plan the way the schedule did: arrive by the event's start, or leave after the last event.
+            putString(X_PLAN_MACRO, if (goingHome) "dep" else "arr")
+            putLong(X_PLAN_TIME, if (goingHome) trip.startTime else event?.startTime ?: trip.endTime)
+            putLegs(this, legs)
+        }
+    }
+
+    /** Alarm fired: re-check with real-time data, alert on a delay, then show the leave reminder. */
+    internal suspend fun onRemind(context: Context, extras: Bundle) {
+        val b = Bundle(extras)
+        prefs(context).edit().putString(KEY_FIRED, tripKey(b)).apply()
+        val oldLeave = b.getLong(X_LEAVE)
+
+        val fresh = withTimeoutOrNull(8_000L) {
+            val origin = b.getString(X_ORIGIN) ?: return@withTimeoutOrNull null
+            val dest = b.getString(X_DEST) ?: return@withTimeoutOrNull null
+            val mode = PreferencesManager(context).transportModeFlow.firstOrNull() ?: "All Public Transport"
+            CalculateCommuteUseCase(CommuteRepositoryImpl(RetrofitClient.tfNSWApiService))(
+                originName = origin,
+                destinationName = dest,
+                timeMillis = b.getLong(X_PLAN_TIME),
+                depArrMacro = b.getString(X_PLAN_MACRO) ?: "arr",
+                transportMode = mode
+            )
+        }
+        val newLeave = fresh?.legs?.firstOrNull()?.departureTime?.let(::parseTfnswTime)
+        if (fresh != null && newLeave != null) {
+            val newArrive = fresh.legs.lastOrNull()?.arrivalTime?.let(::parseTfnswTime) ?: (newLeave + fresh.durationMillis)
+            if (abs(newLeave - oldLeave) >= 2 * 60_000L) notifyDelay(context, b.getString(X_TITLE) ?: "", oldLeave, newLeave)
+            b.putLong(X_LEAVE, newLeave)
+            b.putLong(X_ARRIVE, newArrive)
+            putLegs(b, fresh.legs)
+        }
+        // shortcut: no TfNSW answer (offline, timeout) keeps the planned times silently; a "couldn't check" line would be clearer.
+        notifyLeave(context, b)
+    }
+
+    private fun notifyDelay(context: Context, title: String, oldLeave: Long, newLeave: Long) {
+        val earlier = newLeave < oldLeave
+        val heading = if (earlier) "Delays on your trip: leave at ${time(context, newLeave)}" else "Your service is running late"
+        val body = if (earlier) {
+            "Leave ${minutes(oldLeave - newLeave)} min earlier than planned (${time(context, oldLeave)}) to make $title on time."
+        } else {
+            "You can leave at ${time(context, newLeave)} instead of ${time(context, oldLeave)}."
+        }
+        post(context, NOTIF_DELAY, compat(context).setContentTitle(heading).setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build())
+    }
+
+    private fun notifyLeave(context: Context, b: Bundle) {
+        val leave = b.getLong(X_LEAVE)
+        val route = summary(b)
+        val start = Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_START_TRIP).putExtras(b)
+        post(context, NOTIF_LEAVE, compat(context)
+            .setContentTitle("Leave at ${time(context, leave)} for ${b.getString(X_TITLE)}")
+            .setContentText(route)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(route))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            // Counts down to departure; gone 10 min after you'd have left.
+            .setWhen(leave).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+            .setTimeoutAfter(maxOf(60_000L, leave - System.currentTimeMillis() + 10 * 60_000L))
+            .addAction(0, "Start trip", broadcast(context, REQ_START, start))
+            .build())
+    }
+
+    /** "Start trip" or a leg boundary: show progress, then wake again at the next leg or at arrival. */
+    internal fun onTrip(context: Context, extras: Bundle, starting: Boolean) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (starting) nm.cancel(NOTIF_LEAVE)
+        val now = System.currentTimeMillis()
+        val leave = extras.getLong(X_LEAVE)
+        val arrive = extras.getLong(X_ARRIVE)
+        if (now >= arrive) {
+            nm.cancel(NOTIF_TRIP)
+            return
+        }
+        val types = extras.getStringArray(X_LEG_TYPES) ?: arrayOf("Trip")
+        val platforms = extras.getStringArray(X_LEG_PLATFORMS) ?: arrayOf("")
+        val millis = extras.getLongArray(X_LEG_MILLIS)?.takeIf { it.isNotEmpty() } ?: longArrayOf(arrive - leave)
+        val (leg, legStart) = currentLeg(now - leave, millis)
+        val title = "Arrive ${time(context, arrive)} · ${extras.getString(X_TITLE)}"
+        val text = "Now: " + legLabel(types.getOrElse(leg) { "Trip" }, platforms.getOrNull(leg), millis[leg]) +
+            (types.getOrNull(leg + 1)?.let { " · then $it" } ?: "")
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+        val notification = if (Build.VERSION.SDK_INT >= 36) {
+            val segments = millis.mapIndexed { i, m ->
+                Notification.ProgressStyle.Segment(maxOf(1, (m / 60_000L).toInt())).setColor(legColor(types.getOrElse(i) { "" }))
+            }
+            Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_transit)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setWhen(arrive).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                .setStyle(
+                    Notification.ProgressStyle()
+                        .setStyledByProgress(false)
+                        .setProgressSegments(segments)
+                        .setProgress(((now - leave).coerceAtLeast(0) / 60_000L).toInt())
+                )
+                // Asks Android 16+ to promote this to a Live Update (lock screen + status-bar chip).
+                // shortcut: raw extra key; switch to Builder.setRequestPromotedOngoing once compileSdk/core expose it everywhere.
+                .addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+                .build()
+        } else {
+            val total = ((arrive - leave) / 60_000L).toInt().coerceAtLeast(1)
+            compat(context).setContentTitle(title).setContentText(text).setOngoing(true)
+                .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setWhen(arrive).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                .setProgress(total, ((now - leave) / 60_000L).toInt().coerceIn(0, total), false)
+                .build()
+        }
+        post(context, NOTIF_TRIP, notification)
+
+        val nextAt = if (leg < millis.size - 1) leave + legStart + millis[leg] else arrive
+        val tick = Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_TRIP_TICK).putExtras(extras)
+        // Inexact is fine here: a progress step landing a minute late doesn't matter.
+        context.getSystemService(AlarmManager::class.java)
+            ?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, broadcast(context, REQ_TICK, tick))
+    }
+
+    /** Which leg [elapsed] ms after leaving falls in, and when that leg started (ms after leaving). */
+    internal fun currentLeg(elapsed: Long, legMillis: LongArray): Pair<Int, Long> {
+        var start = 0L
+        var i = 0
+        while (i < legMillis.size - 1 && start + legMillis[i] <= elapsed) {
+            start += legMillis[i]
+            i++
+        }
+        return i to start
+    }
+
+    private fun putLegs(b: Bundle, legs: List<TransitLeg>) {
+        b.putStringArray(X_LEG_TYPES, legs.map { it.transportationType }.toTypedArray())
+        b.putStringArray(X_LEG_PLATFORMS, legs.map { it.originPlatform ?: "" }.toTypedArray())
+        b.putLongArray(X_LEG_MILLIS, legs.map { it.durationMillis }.toLongArray())
+    }
+
+    private fun summary(b: Bundle): String {
+        val types = b.getStringArray(X_LEG_TYPES) ?: return ""
+        val platforms = b.getStringArray(X_LEG_PLATFORMS)
+        val millis = b.getLongArray(X_LEG_MILLIS) ?: return ""
+        return types.indices.joinToString(" › ") { i -> legLabel(types[i], platforms?.getOrNull(i), millis.getOrElse(i) { 0L }) }
+    }
+
+    private fun legLabel(type: String, platform: String?, ms: Long): String =
+        type + (if (platform.isNullOrBlank()) "" else ", $platform") + " ${minutes(ms)} min"
+
+    private fun legColor(type: String): Int = com.example.kairo.ui.theme.transitModeColor(type).toArgb()
+
+    private fun setAlarm(alarms: AlarmManager, at: Long, pi: PendingIntent) {
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } else {
+            // shortcut: without the "Alarms & reminders" permission Android may fire this up to ~10 min off; add a settings prompt if that bites.
+            alarms.setWindow(AlarmManager.RTC_WAKEUP, at - 5 * 60_000L, 5 * 60_000L, pi)
+        }
+    }
+
+    private fun compat(context: Context) = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_stat_transit)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+
+    private fun post(context: Context, id: Int, notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Leave reminders", NotificationManager.IMPORTANCE_HIGH)
+                    .apply { description = "When to leave for your next trip, delays, and trip progress" }
+            )
+        }
+        nm.notify(id, notification)
+    }
+
+    private fun broadcast(context: Context, requestCode: Int, intent: Intent): PendingIntent =
+        PendingIntent.getBroadcast(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private const val KEY_FIRED = "fired_trip"
+    private fun prefs(context: Context) = context.getSharedPreferences("leave_reminder", Context.MODE_PRIVATE)
+    private fun tripKey(b: Bundle) = "${b.getString(X_ORIGIN)}|${b.getString(X_DEST)}|${b.getLong(X_PLAN_TIME)}"
+    private fun time(context: Context, millis: Long): String = android.text.format.DateFormat.getTimeFormat(context).format(Date(millis))
+    private fun minutes(ms: Long): Long = (ms + 30_000L) / 60_000L
+}
+
+class LeaveReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        val extras = intent.extras ?: return
+        when (intent.action) {
+            LeaveReminder.ACTION_REMIND -> {
+                val pending = goAsync() // the real-time re-check is a network call
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        LeaveReminder.onRemind(app, extras)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+            LeaveReminder.ACTION_START_TRIP -> LeaveReminder.onTrip(app, extras, starting = true)
+            LeaveReminder.ACTION_TRIP_TICK -> LeaveReminder.onTrip(app, extras, starting = false)
+        }
+    }
+}

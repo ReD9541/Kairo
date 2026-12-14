@@ -17,6 +17,9 @@ class ICalDataSource(private val client: OkHttpClient = OkHttpClient()) {
         private const val FRESH_MILLIS = 10 * 60 * 1000L
         // Shared by every ICalDataSource (Home, Milestones, repository), keyed by feed URL.
         private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<CalendarEvent>>>()
+
+        /** Subscription links are often webcal://, which OkHttp rejects, and Android blocks plain http://. */
+        internal fun httpsUrl(url: String): String = url.trim().replaceFirst(Regex("^(webcal|http)://", RegexOption.IGNORE_CASE), "https://")
     }
 
     suspend fun fetchEvents(url: String): List<CalendarEvent> {
@@ -24,7 +27,7 @@ class ICalDataSource(private val client: OkHttpClient = OkHttpClient()) {
         if (cached != null && System.currentTimeMillis() - cached.first < FRESH_MILLIS) return cached.second
         return withContext(Dispatchers.IO) {
             try {
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                client.newCall(Request.Builder().url(httpsUrl(url)).build()).execute().use { response ->
                     val body = response.body?.string()
                     if (!response.isSuccessful || body == null) return@withContext cached?.second ?: emptyList()
                     parseICal(body).also { cache[url] = System.currentTimeMillis() to it }

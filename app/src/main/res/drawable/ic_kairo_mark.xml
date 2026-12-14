@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kairo Orbit mark: the day ring, the moon where you are, カ at the centre. Generated (orbit_mark.py). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp" android:height="36dp"
+    android:viewportWidth="1500" android:viewportHeight="1500">
+    <path android:pathData="M210,750 A540,540 0 1 1 1290,750 A540,540 0 1 1 210,750 Z" android:strokeColor="#FF2A3156" android:strokeWidth="120" android:fillColor="#00000000" />
+    <path android:pathData="M750.0,210.0 A540,540 0 0 1 1186.9,1067.4" android:strokeColor="#FF8EA2FF" android:strokeWidth="120" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M1048.9,1067.4 a138,138 0 1 0 276,0 a138,138 0 1 0 -276,0 Z" android:fillColor="#FF070B1A" />
+    <path android:pathData="M1068.9,1067.4 a118,118 0 1 0 236,0 a118,118 0 1 0 -236,0 Z" android:fillColor="#FFFF7A6B" />
+    <group android:translateX="750" android:translateY="750">
+        <group android:scaleX="24" android:scaleY="24">
+          <group android:translateX="-23.5" android:translateY="-49.75">
+            <path android:pathData="M14,45H30.5Q33.5,45 32.9,48L31,57.2Q30.3,61 26.5,60.5" android:strokeColor="#FFE8ECFF" android:strokeWidth="6.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+            <path android:pathData="M23.5,38.5Q22.5,52 14,61" android:strokeColor="#FFE8ECFF" android:strokeWidth="6.2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+          </group>
+        </group>
+    </group>
+</vector>
