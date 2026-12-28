@@ -108,6 +108,7 @@ fun EventDetailPopup(
                                         endTime = item.endTime,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    ItemActions(item, viewModel, onDismiss)
                                 } else {
                                     Column(
                                         modifier = Modifier
@@ -200,6 +201,7 @@ fun EventDetailPopup(
                                             }
                                             else -> {}
                                         }
+                                        ItemActions(item, viewModel, onDismiss)
                                     }
                                 }
                             }

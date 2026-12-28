@@ -30,3 +30,10 @@ data class RemoteUserSettings(
     @SerialName("manual_events") val manualEvents: String = "",
     @SerialName("updated_at") val updatedAt: String? = null
 )
+
+@kotlinx.serialization.Serializable
+data class RemoteMore(
+    val id: String,
+    val data: kotlinx.serialization.json.JsonObject,
+    @kotlinx.serialization.SerialName("updated_at") val updatedAt: String
+)

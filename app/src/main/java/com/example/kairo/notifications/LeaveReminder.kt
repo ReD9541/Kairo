@@ -16,16 +16,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import com.example.kairo.MainActivity
 import com.example.kairo.R
-import com.example.kairo.data.PreferencesManager
-import com.example.kairo.data.remote.RetrofitClient
-import com.example.kairo.data.repository.CommuteRepositoryImpl
+import com.example.kairo.data.Extras
+import com.example.kairo.data.Trips
+import com.example.kairo.domain.model.byCar
 import com.example.kairo.domain.model.ScheduleItem
 import com.example.kairo.domain.model.TransitLeg
 import com.example.kairo.domain.model.parseTfnswTime
-import com.example.kairo.domain.usecase.CalculateCommuteUseCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Date
@@ -47,6 +45,10 @@ object LeaveReminder {
     const val ACTION_START_TRIP = "com.example.kairo.action.START_TRIP"
     const val ACTION_TRIP_TICK = "com.example.kairo.action.TRIP_TICK"
 
+    const val ACTION_END_TRIP = "com.example.kairo.action.END_TRIP"
+    private const val REQ_END = 3
+    private const val KEY_GOING = "going_trip"
+
     private const val CHANNEL_ID = "leave_reminders"
     private const val NOTIF_LEAVE = 1001
     private const val NOTIF_DELAY = 1002
@@ -62,6 +64,8 @@ object LeaveReminder {
     private const val X_ARRIVE = "arrive"
     private const val X_PLAN_TIME = "plan_time"
     private const val X_PLAN_MACRO = "plan_macro"
+    private const val X_ID = "id"
+    private const val X_CAR = "car"
     private const val X_LEG_TYPES = "leg_types"
     private const val X_LEG_PLATFORMS = "leg_platforms"
     private const val X_LEG_MILLIS = "leg_millis"
@@ -90,16 +94,22 @@ object LeaveReminder {
             else -> return null
         }
         val goingHome = trip is ScheduleItem.TransitHome
-        val event = items.filterIsInstance<ScheduleItem.Event>().firstOrNull { it.startTime >= trip.endTime - 60_000L }
+        val (planTime, planMacro, purpose) = when (trip) {
+            is ScheduleItem.TransitTo -> Triple(trip.planTime, trip.planMacro, trip.purpose)
+            is ScheduleItem.TransitHome -> Triple(trip.planTime, trip.planMacro, trip.purpose)
+            else -> return null
+        }
         return Bundle().apply {
-            putString(X_TITLE, if (goingHome) "home" else event?.title ?: dest)
+            putString(X_TITLE, purpose.ifBlank { if (goingHome) "home" else dest })
+            putString(X_ID, trip.id)
+            putBoolean(X_CAR, trip.byCar)
             putString(X_ORIGIN, origin)
             putString(X_DEST, dest)
             putLong(X_LEAVE, trip.startTime)
             putLong(X_ARRIVE, trip.endTime)
             // Re-plan the way the schedule did: arrive by the event's start, or leave after the last event.
-            putString(X_PLAN_MACRO, if (goingHome) "dep" else "arr")
-            putLong(X_PLAN_TIME, if (goingHome) trip.startTime else event?.startTime ?: trip.endTime)
+            putString(X_PLAN_MACRO, planMacro)
+            putLong(X_PLAN_TIME, planTime)
             putLegs(this, legs)
         }
     }
@@ -111,21 +121,16 @@ object LeaveReminder {
         val oldLeave = b.getLong(X_LEAVE)
 
         val fresh = withTimeoutOrNull(8_000L) {
-            val origin = b.getString(X_ORIGIN) ?: return@withTimeoutOrNull null
-            val dest = b.getString(X_DEST) ?: return@withTimeoutOrNull null
-            val mode = PreferencesManager(context).transportModeFlow.firstOrNull() ?: "All Public Transport"
-            CalculateCommuteUseCase(CommuteRepositoryImpl(RetrofitClient.tfNSWApiService))(
-                originName = origin,
-                destinationName = dest,
-                timeMillis = b.getLong(X_PLAN_TIME),
-                depArrMacro = b.getString(X_PLAN_MACRO) ?: "arr",
-                transportMode = mode
+            Trips(context).plan(
+                b.getString(X_ORIGIN) ?: return@withTimeoutOrNull null,
+                b.getString(X_DEST) ?: return@withTimeoutOrNull null,
+                b.getLong(X_PLAN_TIME), b.getString(X_PLAN_MACRO) ?: "arr", b.getBoolean(X_CAR)
             )
         }
         val newLeave = fresh?.legs?.firstOrNull()?.departureTime?.let(::parseTfnswTime)
         if (fresh != null && newLeave != null) {
             val newArrive = fresh.legs.lastOrNull()?.arrivalTime?.let(::parseTfnswTime) ?: (newLeave + fresh.durationMillis)
-            if (abs(newLeave - oldLeave) >= 2 * 60_000L) notifyDelay(context, b.getString(X_TITLE) ?: "", oldLeave, newLeave)
+            if (abs(newLeave - oldLeave) >= 2 * 60_000L) notifyDelay(context, b.getString(X_TITLE) ?: "", oldLeave, newLeave, b.getBoolean(X_CAR))
             b.putLong(X_LEAVE, newLeave)
             b.putLong(X_ARRIVE, newArrive)
             putLegs(b, fresh.legs)
@@ -134,9 +139,11 @@ object LeaveReminder {
         notifyLeave(context, b)
     }
 
-    private fun notifyDelay(context: Context, title: String, oldLeave: Long, newLeave: Long) {
+    private fun notifyDelay(context: Context, title: String, oldLeave: Long, newLeave: Long, car: Boolean) {
         val earlier = newLeave < oldLeave
-        val heading = if (earlier) "Delays on your trip: leave at ${time(context, newLeave)}" else "Your service is running late"
+        val heading = if (car) {
+            if (earlier) "Slower drive: leave at ${time(context, newLeave)}" else "Quicker drive: no rush"
+        } else if (earlier) "Delays on your trip: leave at ${time(context, newLeave)}" else "Your service is running late"
         val body = if (earlier) {
             "Leave ${minutes(oldLeave - newLeave)} min earlier than planned (${time(context, oldLeave)}) to make $title on time."
         } else {
@@ -161,6 +168,7 @@ object LeaveReminder {
             .setWhen(leave).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
             .setTimeoutAfter(maxOf(60_000L, leave - System.currentTimeMillis() + 10 * 60_000L))
             .addAction(0, "Start trip", broadcast(context, REQ_START, start))
+            .addAction(0, "Directions", maps(context, b.getString(X_DEST).orEmpty(), b.getBoolean(X_CAR)))
             .build())
     }
 
@@ -169,9 +177,11 @@ object LeaveReminder {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (starting) nm.cancel(NOTIF_LEAVE)
         val now = System.currentTimeMillis()
+        prefs(context).edit().putString(KEY_GOING, extras.getString(X_ID)).apply()
         val leave = extras.getLong(X_LEAVE)
         val arrive = extras.getLong(X_ARRIVE)
         if (now >= arrive) {
+            prefs(context).edit().remove(KEY_GOING).apply()
             nm.cancel(NOTIF_TRIP)
             return
         }
@@ -195,6 +205,8 @@ object LeaveReminder {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setWhen(arrive).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                .addAction(Notification.Action.Builder(null, "Directions", maps(context, extras.getString(X_DEST).orEmpty(), extras.getBoolean(X_CAR))).build())
+                .addAction(Notification.Action.Builder(null, "End trip", broadcast(context, REQ_END, Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_END_TRIP).putExtras(extras))).build())
                 .setStyle(
                     Notification.ProgressStyle()
                         .setStyledByProgress(false)
@@ -211,6 +223,8 @@ object LeaveReminder {
                 .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
                 .setWhen(arrive).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
                 .setProgress(total, ((now - leave) / 60_000L).toInt().coerceIn(0, total), false)
+                .addAction(0, "Directions", maps(context, extras.getString(X_DEST).orEmpty(), extras.getBoolean(X_CAR)))
+                .addAction(0, "End trip", broadcast(context, REQ_END, Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_END_TRIP).putExtras(extras)))
                 .build()
         }
         post(context, NOTIF_TRIP, notification)
@@ -221,6 +235,38 @@ object LeaveReminder {
         context.getSystemService(AlarmManager::class.java)
             ?.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, broadcast(context, REQ_TICK, tick))
     }
+
+    /** The trip started and not yet ended, by the id it has in today's plan. */
+    fun going(context: Context): String? = prefs(context).getString(KEY_GOING, null)
+
+    /** Start the trip from the app, as the reminder's button does. */
+    fun start(context: Context, trip: ScheduleItem, items: List<ScheduleItem>) {
+        tripExtras(trip, items)?.let { onTrip(context, it, starting = true) }
+    }
+
+    fun end(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        prefs(context).edit().remove(KEY_GOING).apply()
+        nm.cancel(NOTIF_TRIP)
+        val tick = Intent(context, LeaveReminderReceiver::class.java).setAction(ACTION_TRIP_TICK)
+        context.getSystemService(AlarmManager::class.java)?.cancel(broadcast(context, REQ_TICK, tick))
+    }
+
+    /** Forget which reminder has fired, after a change that moves trips. */
+    fun forget(context: Context) { prefs(context).edit().remove(KEY_FIRED).apply() }
+
+    /** Google Maps directions from wherever you are now. */
+    fun mapsIntent(context: Context, destination: String, car: Boolean): Intent {
+        val avoid = if (car) Extras(context).avoid.joinToString(",") else ""
+        val uri = android.net.Uri.parse("https://www.google.com/maps/dir/").buildUpon()
+            .appendQueryParameter("api", "1").appendQueryParameter("destination", destination)
+            .appendQueryParameter("travelmode", if (car) "driving" else "transit")
+        if (avoid.isNotEmpty()) uri.appendQueryParameter("avoid", avoid)
+        return Intent(Intent.ACTION_VIEW, uri.build()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private fun maps(context: Context, destination: String, car: Boolean): PendingIntent = PendingIntent.getActivity(
+        context, destination.hashCode(), mapsIntent(context, destination, car), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     /** Which leg [elapsed] ms after leaving falls in, and when that leg started (ms after leaving). */
     internal fun currentLeg(elapsed: Long, legMillis: LongArray): Pair<Int, Long> {
@@ -306,7 +352,8 @@ class LeaveReminderReceiver : BroadcastReceiver() {
                 }
             }
             LeaveReminder.ACTION_START_TRIP -> LeaveReminder.onTrip(app, extras, starting = true)
-            LeaveReminder.ACTION_TRIP_TICK -> LeaveReminder.onTrip(app, extras, starting = false)
+            LeaveReminder.ACTION_TRIP_TICK -> if (LeaveReminder.going(app) != null) LeaveReminder.onTrip(app, extras, starting = false)
+            LeaveReminder.ACTION_END_TRIP -> LeaveReminder.end(app)
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.example.kairo.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.example.kairo.ui.theme.KairoIcons
 import androidx.compose.ui.res.painterResource
 import android.Manifest
@@ -253,9 +255,21 @@ fun DashboardScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val drivesToday by viewModel.drivesToday.collectAsState()
+                    FilterChip(
+                        selected = drivesToday,
+                        onClick = { viewModel.toggleCar() },
+                        label = { Text("Car", fontSize = 12.sp) },
+                        shape = KairoPillShape,
+                        colors = orbitChipColors(),
+                        border = null,
+                        leadingIcon = { Icon(painterResource(com.example.kairo.ui.theme.KairoIcons.Car), contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    )
+
                     FilterChip(
                         selected = quickMealActive,
                         onClick = { viewModel.toggleQuickMealMode() },
@@ -280,6 +294,8 @@ fun DashboardScreen(
                         leadingIcon = { Icon(painterResource(KairoIcons.Clock), contentDescription = null, modifier = Modifier.size(14.dp)) }
                     )
                 }
+
+                DayNotes(viewModel, uiState.scheduleItems, uiState.missed, now)
 
                 val listState = rememberLazyListState()
                 val dayMidnight = remember(selectedDateMillis) {

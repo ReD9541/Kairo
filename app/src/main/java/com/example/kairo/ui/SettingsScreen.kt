@@ -390,6 +390,8 @@ fun SettingsScreen() {
                 }
             }
 
+            ExtrasSettings()
+
             KairoButton(
                 text = "Save settings",
                 onClick = { 

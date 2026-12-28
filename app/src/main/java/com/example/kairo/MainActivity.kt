@@ -7,6 +7,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import android.os.Bundle
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +39,19 @@ import com.example.kairo.ui.*
 import com.example.kairo.ui.theme.*
 
 class MainActivity : ComponentActivity() {
+    /** Keeps the cloud copy current on the way in and on the way out. Does nothing signed out. */
+    private fun sync() {
+        val auth = com.example.kairo.data.repository.AuthRepository(com.example.kairo.data.PreferencesManager(applicationContext))
+        kotlinx.coroutines.MainScope().launch {
+            // The saved sign-in takes a moment to load after a cold start.
+            runCatching { kotlinx.coroutines.withTimeoutOrNull(5_000) { auth.sessionStatus.first { it !is io.github.jan.supabase.auth.status.SessionStatus.Initializing } } }
+            auth.currentUser?.id?.let { auth.syncRemoteToLocalOrPush(it) }
+        }
+    }
+
+    override fun onStart() { super.onStart(); sync() }
+    override fun onStop() { super.onStop(); sync() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

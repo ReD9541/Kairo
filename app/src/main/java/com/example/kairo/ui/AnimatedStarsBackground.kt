@@ -98,6 +98,7 @@ fun AnimatedStarsBackground(modifier: Modifier = Modifier, content: @Composable 
                 drawIntoCanvas { it.nativeCanvas.drawPoints(buffer, paint) }
             }
 
+            if (!com.example.kairo.ui.theme.Palettes.now.night) return@Canvas   // no stars in daylight
             drawStarLayer(layer1Stars, buffers[0], 1f, offset1)
             drawStarLayer(layer2Stars, buffers[1], 1.5f, offset2)
             drawStarLayer(layer3Stars, buffers[2], 2.5f, offset3)

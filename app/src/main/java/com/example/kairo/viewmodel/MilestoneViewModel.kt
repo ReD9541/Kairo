@@ -5,18 +5,24 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.kairo.data.PreferencesManager
-import com.example.kairo.data.remote.ICalDataSource
+import com.example.kairo.data.Extras
+import com.example.kairo.data.Milestones
+import com.example.kairo.domain.model.Priority
+import com.example.kairo.domain.model.Step
+import com.example.kairo.domain.model.Work
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.Serializable
-import java.util.Calendar
 
 @Serializable
 data class Milestone(
@@ -28,135 +34,57 @@ data class Milestone(
     val isMainGoal: Boolean = false
 )
 
-class MilestoneViewModel(
-    application: Application,
-    private val iCalDataSource: ICalDataSource
-) : AndroidViewModel(application) {
+class MilestoneViewModel(application: Application) : AndroidViewModel(application) {
     private val preferencesManager = PreferencesManager(application)
+    private val extras = Extras(application)
 
     private val _milestones = MutableStateFlow<List<Milestone>>(emptyList())
     val milestones: StateFlow<List<Milestone>> = _milestones.asStateFlow()
 
-    private var customMilestonesRaw = listOf<Milestone>()
-    private var completedIdsRaw = setOf<String>()
-    private var mainGoalIdsRaw = setOf<String>()
+    /** Priorities and steps, by milestone. */
+    val work: StateFlow<Map<String, Work>> = Extras.changes.map { extras.work }.stateIn(viewModelScope, SharingStarted.Eagerly, extras.work)
 
     init {
         viewModelScope.launch {
-            // Load state
-            preferencesManager.customMilestonesFlow.collectLatest { json ->
-                customMilestonesRaw = try {
-                    if (json.isNotBlank()) Json.decodeFromString(json) else emptyList()
-                } catch (e: Exception) { emptyList() }
-                refreshList()
-            }
-        }
-        viewModelScope.launch {
-            preferencesManager.completedMilestonesFlow.collectLatest { json ->
-                completedIdsRaw = try {
-                    if (json.isNotBlank()) Json.decodeFromString<List<String>>(json).toSet() else emptySet()
-                } catch (e: Exception) { emptySet() }
-                refreshList()
-            }
-        }
-        viewModelScope.launch {
-            preferencesManager.mainGoalMilestonesFlow.collectLatest { json ->
-                mainGoalIdsRaw = try {
-                    if (json.isNotBlank()) Json.decodeFromString<List<String>>(json).toSet() else emptySet()
-                } catch (e: Exception) { emptySet() }
-                refreshList()
-            }
-        }
-        
-        // Fetch college events
-        viewModelScope.launch {
-            val url = preferencesManager.collegeCalendarUrlFlow.firstOrNull() ?: ""
-            if (url.isNotBlank()) {
-                val cal = Calendar.getInstance()
-                cal.add(Calendar.DAY_OF_YEAR, -7)
-                val start = cal.timeInMillis
-                
-                cal.add(Calendar.DAY_OF_YEAR, 35) // 4 weeks
-                val end = cal.timeInMillis
-                
-                val formatter = java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
-                val events = iCalDataSource.fetchEvents(url).filter { it.startTime in start..end }
-                val eventMilestones = events.map { 
-                    Milestone(it.id.toString(), it.title, formatter.format(java.util.Date(it.startTime)), isCustom = false) 
-                }
-                
-                _milestones.value = eventMilestones + customMilestonesRaw
-                applyState()
-            }
+            combine(
+                preferencesManager.customMilestonesFlow,
+                preferencesManager.completedMilestonesFlow,
+                preferencesManager.mainGoalMilestonesFlow
+            ) { _, _, _ -> }.collectLatest { _milestones.value = Milestones.all(getApplication()) }
         }
     }
 
-    private fun refreshList() {
-        val current = _milestones.value.filter { !it.isCustom }
-        _milestones.value = current + customMilestonesRaw
-        applyState()
+    fun toggleMilestone(id: String) = viewModelScope.launch {
+        val done = Milestones.completed(preferencesManager)
+        Milestones.setCompleted(preferencesManager, if (id in done) done - id else done + id)
     }
 
-    private fun applyState() {
-        _milestones.value = _milestones.value.map { 
-            it.copy(
-                isCompleted = completedIdsRaw.contains(it.id),
-                isMainGoal = mainGoalIdsRaw.contains(it.id)
-            ) 
-        }
+    fun toggleMainGoal(id: String) = viewModelScope.launch {
+        val starred = id in Milestones.starred(preferencesManager)
+        Milestones.setPriority(getApplication(), id, if (starred) Priority.NORMAL else Priority.HIGH)
     }
 
-    fun toggleMilestone(id: String) {
-        val newCompleted = if (completedIdsRaw.contains(id)) {
-            completedIdsRaw - id
-        } else {
-            completedIdsRaw + id
-        }
-        
-        viewModelScope.launch {
-            val json = Json.encodeToString(newCompleted.toList())
-            preferencesManager.saveCompletedMilestones(json)
-        }
+    fun setPriority(id: String, priority: Priority) = viewModelScope.launch { Milestones.setPriority(getApplication(), id, priority) }
+
+    /** Saves a milestone's steps; finishing the last one ticks it off. */
+    fun setSteps(id: String, steps: List<Step>) = viewModelScope.launch { Milestones.setSteps(getApplication(), id, steps) }
+
+    fun setDue(id: String, millis: Long?) = viewModelScope.launch {
+        val text = millis?.let { Milestones.format(it) } ?: ""
+        val custom = Milestones.custom(preferencesManager).map { if (it.id == id) it.copy(dateStr = text) else it }
+        preferencesManager.saveCustomMilestones(Json.encodeToString(custom))
     }
 
-    fun toggleMainGoal(id: String) {
-        val newGoals = if (mainGoalIdsRaw.contains(id)) {
-            mainGoalIdsRaw - id
-        } else {
-            mainGoalIdsRaw + id
-        }
-        
-        viewModelScope.launch {
-            val json = Json.encodeToString(newGoals.toList())
-            preferencesManager.saveMainGoalMilestones(json)
-        }
+    fun addCustomMilestone(title: String) = viewModelScope.launch {
+        val new = Milestone(id = "custom_${System.currentTimeMillis()}", title = title, isCustom = true)
+        preferencesManager.saveCustomMilestones(Json.encodeToString(Milestones.custom(preferencesManager) + new))
     }
 
-    fun addCustomMilestone(title: String) {
-        val newMilestone = Milestone(id = "custom_${System.currentTimeMillis()}", title = title, isCustom = true)
-        val updatedCustom = customMilestonesRaw + newMilestone
-        
-        viewModelScope.launch {
-            val json = Json.encodeToString(updatedCustom)
-            preferencesManager.saveCustomMilestones(json)
-        }
-    }
-
-    fun deleteCustomMilestone(id: String) {
-        customMilestonesRaw = customMilestonesRaw.filter { it.id != id }
-        val updatedCompleted = completedIdsRaw - id
-        val updatedMain = mainGoalIdsRaw - id
-        
-        viewModelScope.launch {
-            val jsonCustom = Json.encodeToString(customMilestonesRaw)
-            preferencesManager.saveCustomMilestones(jsonCustom)
-            
-            val jsonCompleted = Json.encodeToString(updatedCompleted.toList())
-            preferencesManager.saveCompletedMilestones(jsonCompleted)
-            
-            val jsonMain = Json.encodeToString(updatedMain.toList())
-            preferencesManager.saveMainGoalMilestones(jsonMain)
-        }
+    fun deleteCustomMilestone(id: String) = viewModelScope.launch {
+        preferencesManager.saveCustomMilestones(Json.encodeToString(Milestones.custom(preferencesManager).filter { it.id != id }))
+        Milestones.setCompleted(preferencesManager, Milestones.completed(preferencesManager) - id)
+        preferencesManager.saveMainGoalMilestones(Json.encodeToString((Milestones.starred(preferencesManager) - id).toList()))
+        if (id in extras.work) extras.work = extras.work - id
     }
 
     companion object {
@@ -164,9 +92,7 @@ class MilestoneViewModel(
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(MilestoneViewModel::class.java)) {
-                        return MilestoneViewModel(application, ICalDataSource()) as T
-                    }
+                    if (modelClass.isAssignableFrom(MilestoneViewModel::class.java)) return MilestoneViewModel(application) as T
                     throw IllegalArgumentException("Unknown ViewModel class")
                 }
             }

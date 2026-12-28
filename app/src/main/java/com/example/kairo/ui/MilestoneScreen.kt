@@ -18,6 +18,7 @@ import androidx.compose.ui.res.painterResource
 import com.example.kairo.ui.theme.*
 import android.app.Application
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -111,9 +112,13 @@ fun MilestoneCardItem(
     milestone: Milestone,
     viewModel: MilestoneViewModel
 ) {
+    var editing by remember { mutableStateOf(false) }
+    if (editing) MilestoneDialog(milestone.id) { editing = false }
+    val work by viewModel.work.collectAsState()
     KairoCard(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClickLabel = "Priority and steps") { editing = true }
             .alpha(if (milestone.isCompleted) 0.5f else 1.0f)
     ) {
         Row(
@@ -129,9 +134,11 @@ fun MilestoneCardItem(
                     text = milestone.title,
                     style = MaterialTheme.typography.titleMedium
                 )
-                if (milestone.dateStr.isNotBlank()) {
+                val steps = work[milestone.id]?.steps.orEmpty()
+                val detail = listOfNotNull(milestone.dateStr.ifBlank { null }, if (steps.isEmpty()) null else "${steps.count { it.done }} of ${steps.size} steps").joinToString(" · ")
+                if (detail.isNotEmpty()) {
                     Text(
-                        text = milestone.dateStr,
+                        text = detail,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                     )

@@ -54,6 +54,7 @@ internal fun modeIcon(type: String): Int = when (type) {
     "Bus", "Coach", "School Bus" -> KairoIcons.Bus
     "Ferry" -> KairoIcons.Ferry
     "Walk" -> KairoIcons.Walk
+    "Car" -> KairoIcons.Car
     else -> KairoIcons.Trip
 }
 

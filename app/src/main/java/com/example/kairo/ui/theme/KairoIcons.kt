@@ -8,6 +8,7 @@ object KairoIcons {
     val Bell = R.drawable.ic_k_bell
     val Break = R.drawable.ic_k_break
     val Bus = R.drawable.ic_k_bus
+    val Car = R.drawable.ic_k_car
     val ChevronDown = R.drawable.ic_k_chevron_down
     val ChevronLeft = R.drawable.ic_k_chevron_left
     val ChevronRight = R.drawable.ic_k_chevron_right

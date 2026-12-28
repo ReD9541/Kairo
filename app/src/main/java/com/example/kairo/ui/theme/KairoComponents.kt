@@ -49,10 +49,10 @@ import com.example.kairo.R
 
 val KairoCardShape = RoundedCornerShape(24.dp)
 val KairoPillShape = RoundedCornerShape(percent = 50)
-val KairoHairline = OrbitTrack
+val KairoHairline: Color get() = OrbitTrack
 
 /** Opaque surface for dialogs and sheets: they float over other content, so they can't be see-through. */
-val KairoSheetColor = OrbitPanel
+val KairoSheetColor: Color get() = OrbitPanel
 
 /**
  * The one surface treatment: a solid panel that hides the stars behind it.
@@ -136,6 +136,7 @@ fun transitModeColor(type: String): Color = when (type) {
     "Bus", "Coach", "School Bus" -> Color(0xFF00B5EF)
     "Ferry" -> Color(0xFF5AB031)
     "Walk" -> KairoRest
+    "Car" -> KairoCommute
     else -> KairoCommute
 }
 

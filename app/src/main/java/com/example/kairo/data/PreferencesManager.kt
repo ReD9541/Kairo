@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.map
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-class PreferencesManager(private val context: Context) {
+class PreferencesManager(internal val context: Context) {
     companion object {
         val WORK_CALENDAR_URL = stringPreferencesKey("work_calendar_url")
         val COLLEGE_CALENDAR_URL = stringPreferencesKey("college_calendar_url")

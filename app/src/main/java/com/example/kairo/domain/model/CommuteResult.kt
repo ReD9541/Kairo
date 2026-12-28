@@ -13,8 +13,8 @@ data class TransitLeg(
     val transportationName: String,
     val transportationType: String, // "Train", "Bus", "Walk", etc.
     val durationMillis: Long,
-    val originPlatform: String?,
-    val destinationPlatform: String?,
+    val originPlatform: String? = null,
+    val destinationPlatform: String? = null,
     val lineCode: String? = null,   // "T1", "M1", "610X": what the badge shows
     val towards: String? = null     // the service's final stop, e.g. "Hornsby"
 )

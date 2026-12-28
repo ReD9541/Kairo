@@ -24,7 +24,12 @@ sealed interface ScheduleItem {
         val origin: String,
         val destination: String,
         val durationMillis: Long,
-        val legs: List<TransitLeg> = emptyList()
+        val legs: List<TransitLeg> = emptyList(),
+        /** How the trip was asked for, so it can be asked for again. */
+        val planTime: Long = 0,
+        val planMacro: String = "arr",
+        /** What the trip is for: an event's name, or "home". */
+        val purpose: String = ""
     ) : ScheduleItem
 
     data class TransitHome(
@@ -35,7 +40,12 @@ sealed interface ScheduleItem {
         val origin: String,
         val destination: String,
         val durationMillis: Long,
-        val legs: List<TransitLeg> = emptyList()
+        val legs: List<TransitLeg> = emptyList(),
+        /** How the trip was asked for, so it can be asked for again. */
+        val planTime: Long = 0,
+        val planMacro: String = "arr",
+        /** What the trip is for: an event's name, or "home". */
+        val purpose: String = ""
     ) : ScheduleItem
 
     data class Decompression(
@@ -76,7 +86,10 @@ sealed interface ScheduleItem {
         override val startTime: Long,
         override val endTime: Long,
         val taskName: String,
-        val suggestedActivities: List<String> = listOf("Deep focus work", "Milestone progress")
+        val suggestedActivities: List<String> = listOf("Deep focus work", "Milestone progress"),
+        /** The milestone and step this block is for. */
+        val goalId: String? = null,
+        val stepId: String? = null
     ) : ScheduleItem
 
     data class MicroBreak(
@@ -103,3 +116,13 @@ sealed interface ScheduleItem {
         val description: String = "Night rest & sleep"
     ) : ScheduleItem
 }
+
+/** Suggestions that fill a gap, which you can finish early or skip. Free time is already yours. */
+val ScheduleItem.canSkip: Boolean
+    get() = (this is ScheduleItem.DeepStudy || this is ScheduleItem.StudySetup || this is ScheduleItem.MealPrepAndEat || this is ScheduleItem.MicroBreak) &&
+        id.substringBefore('_') !in listOf("free", "skipped", "settle")
+val ScheduleItem.wasSkipped get() = id.startsWith("skipped_")
+val ScheduleItem.tripLegs: List<TransitLeg>?
+    get() = when (this) { is ScheduleItem.TransitTo -> legs; is ScheduleItem.TransitHome -> legs; else -> null }?.takeIf { it.isNotEmpty() }
+val ScheduleItem.byCar get() = tripLegs?.any { it.transportationType == CAR } == true
+const val CAR = "Car"
