@@ -2,6 +2,7 @@ package com.example.kairo.ui
 
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -78,7 +79,6 @@ fun AnimatedStarsBackground(modifier: Modifier = Modifier, content: @Composable 
         val paint = remember {
             android.graphics.Paint().apply {
                 isAntiAlias = true
-                color = android.graphics.Color.WHITE
                 strokeCap = android.graphics.Paint.Cap.ROUND
             }
         }
@@ -98,7 +98,8 @@ fun AnimatedStarsBackground(modifier: Modifier = Modifier, content: @Composable 
                 drawIntoCanvas { it.nativeCanvas.drawPoints(buffer, paint) }
             }
 
-            if (!com.example.kairo.ui.theme.Palettes.now.night) return@Canvas   // no stars in daylight
+            val star = com.example.kairo.ui.theme.Palettes.now.star ?: return@Canvas   // Contract has none in daylight
+            paint.color = star.toArgb()
             drawStarLayer(layer1Stars, buffers[0], 1f, offset1)
             drawStarLayer(layer2Stars, buffers[1], 1.5f, offset2)
             drawStarLayer(layer3Stars, buffers[2], 2.5f, offset3)
