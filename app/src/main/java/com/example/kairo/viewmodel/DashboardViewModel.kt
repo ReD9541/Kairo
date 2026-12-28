@@ -241,9 +241,9 @@ class DashboardViewModel(
                 val day = _selectedDateMillis.value
                 val plan = DayMaker.make(getApplication(), day, commuteRepository as CommuteRepositoryImpl)
                 _uiState.value = _uiState.value.copy(isLoading = false, scheduleItems = plan.items, missed = plan.missed)
-                // Today's plan drives the "leave now" reminder for the next trip.
+                // Today's plan drives the "leave now" reminders.
                 if (android.text.format.DateUtils.isToday(day)) {
-                    com.example.kairo.notifications.LeaveReminder.schedule(getApplication(), plan.items)
+                    com.example.kairo.notifications.LeaveReminder.schedule(getApplication(), plan)
                     com.example.kairo.widget.KairoWidget.show(getApplication(), plan.items)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {

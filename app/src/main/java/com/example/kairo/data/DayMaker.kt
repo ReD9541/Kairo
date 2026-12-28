@@ -11,6 +11,8 @@ import com.example.kairo.domain.planner.DayPlan
 import com.example.kairo.domain.planner.PlanSettings
 import com.example.kairo.domain.planner.Planner
 import com.example.kairo.domain.usecase.CalculateCommuteUseCase
+import com.example.kairo.notifications.LeaveReminder
+import com.example.kairo.widget.KairoWidget
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -75,7 +77,8 @@ object DayMaker {
         // Find TfNSW stops for your saved places while the calendars download.
         if (!drives) launchPrefetch(transit, listOf(settings.home, settings.work, settings.college))
         val midnight = Calendar.getInstance().apply { timeInMillis = day; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-        val events = ScheduleRepositoryImpl(CalendarProviderDataSource(app), ICalDataSource(), p)
+        val feeds = ICalDataSource()
+        val events = ScheduleRepositoryImpl(CalendarProviderDataSource(app), feeds, p)
             .getEvents(midnight - 4 * 3_600_000L, midnight + 36 * 3_600_000L)
 
         val plan = Planner(settings, day, now, goals.await(), begun) { from, to, time, macro ->
@@ -88,7 +91,15 @@ object DayMaker {
                 .map { Begun(it.startTime, Pick(it.title, it.goalId, it.stepId)) }
             file.edit().putString("day", stamp).putString("begun", Extras.json.encodeToString(planned)).apply()
         }
-        plan
+        plan.copy(complete = plan.complete && !feeds.failed)
+    }
+
+    /** Makes today's plan and passes it to the reminders and the widget. Returns whether it was complete. */
+    suspend fun refresh(context: Context): Boolean {
+        val plan = make(context, System.currentTimeMillis())
+        LeaveReminder.schedule(context, plan)
+        KairoWidget.show(context, plan.items)
+        return plan.complete
     }
 
     private fun kotlinx.coroutines.CoroutineScope.launchPrefetch(transit: CommuteRepositoryImpl, places: List<String>) {

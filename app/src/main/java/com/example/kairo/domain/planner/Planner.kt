@@ -23,8 +23,8 @@ data class PlanSettings(
     val tweaks: Tweaks = Tweaks()
 )
 
-/** [items] for the day, and the places no trip could be planned to. */
-data class DayPlan(val items: List<ScheduleItem>, val missed: List<String>)
+/** [items] for the day, and the places no trip could be planned to. Not [complete] when a trip or a whole calendar is missing. */
+data class DayPlan(val items: List<ScheduleItem>, val missed: List<String>, val complete: Boolean = missed.isEmpty())
 
 /**
  * Builds a day: your events, the trips between them, and study, meals and rest in the gaps.

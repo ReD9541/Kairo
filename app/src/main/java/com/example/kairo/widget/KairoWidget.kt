@@ -25,7 +25,7 @@ class KairoWidget : AppWidgetProvider() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                withTimeoutOrNull(8_000) { DayMaker.make(context, System.currentTimeMillis()) }?.let { show(context, it.items) }
+                withTimeoutOrNull(8_000) { DayMaker.refresh(context) }
             } finally {
                 pending.finish()
             }

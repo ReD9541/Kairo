@@ -22,6 +22,10 @@ class ICalDataSource(private val client: OkHttpClient = OkHttpClient()) {
         internal fun httpsUrl(url: String): String = url.trim().replaceFirst(Regex("^(webcal|http)://", RegexOption.IGNORE_CASE), "https://")
     }
 
+    /** A calendar couldn't be downloaded and there was no earlier copy, so its events are missing. */
+    @Volatile var failed = false
+        private set
+
     suspend fun fetchEvents(url: String): List<CalendarEvent> {
         val cached = cache[url]
         if (cached != null && System.currentTimeMillis() - cached.first < FRESH_MILLIS) return cached.second
@@ -29,15 +33,17 @@ class ICalDataSource(private val client: OkHttpClient = OkHttpClient()) {
             try {
                 client.newCall(Request.Builder().url(httpsUrl(url)).build()).execute().use { response ->
                     val body = response.body?.string()
-                    if (!response.isSuccessful || body == null) return@withContext cached?.second ?: emptyList()
+                    if (!response.isSuccessful || body == null) return@withContext cached?.second ?: missing()
                     parseICal(body).also { cache[url] = System.currentTimeMillis() to it }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                cached?.second ?: emptyList() // offline: keep showing the last good copy
+                cached?.second ?: missing() // offline: keep showing the last good copy
             }
         }
     }
+
+    private fun missing(): List<CalendarEvent> { failed = true; return emptyList() }
 
     fun parseICal(icalString: String): List<CalendarEvent> {
         val events = mutableListOf<CalendarEvent>()

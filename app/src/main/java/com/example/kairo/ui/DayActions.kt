@@ -1,6 +1,8 @@
 package com.example.kairo.ui
 
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -14,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.kairo.data.Extras
 import com.example.kairo.domain.model.*
 import com.example.kairo.notifications.LeaveReminder
@@ -27,7 +30,6 @@ import com.example.kairo.viewmodel.MilestoneViewModel
 @Composable
 internal fun ItemActions(item: ScheduleItem, viewModel: DashboardViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val items by viewModel.uiState.collectAsState()
     val now = System.currentTimeMillis()
     val active = now in item.startTime until item.endTime
     val today = android.text.format.DateUtils.isToday(item.startTime)
@@ -40,7 +42,7 @@ internal fun ItemActions(item: ScheduleItem, viewModel: DashboardViewModel, onDi
             val destination = (item as? ScheduleItem.TransitTo)?.destination ?: (item as ScheduleItem.TransitHome).destination
             if (today && item.endTime > now) {
                 if (going) KairoButton("End trip", { LeaveReminder.end(context); going = false }, primary = true)
-                else KairoButton("Start trip", { LeaveReminder.start(context, item, items.scheduleItems); going = true }, primary = true)
+                else KairoButton("Start trip", { LeaveReminder.start(context, item); going = true }, primary = true)
             }
             KairoButton("Directions", {
                 runCatching { context.startActivity(LeaveReminder.mapsIntent(context, destination, item.byCar)) }
@@ -165,6 +167,16 @@ internal fun DayNotes(viewModel: DashboardViewModel, items: List<ScheduleItem>, 
             "Couldn't plan a trip to ${missed.joinToString(", ") { it.substringBefore(',') }}. Check the address or your connection.",
             style = MaterialTheme.typography.bodySmall, color = OrbitMoon
         )
+        val context = LocalContext.current
+        var onTime by remember { mutableStateOf(true) }
+        // Checked again on coming back from the setting.
+        LifecycleResumeEffect(Unit) { onTime = LeaveReminder.onTime(context); onPauseOrDispose {} }
+        if (!onTime && items.any { it.startTime > now && (it is ScheduleItem.TransitTo || it is ScheduleItem.TransitHome) }) Column {
+            Text("Leave reminders can come several minutes off, because \"Alarms & reminders\" is off for Kairo.", style = MaterialTheme.typography.bodySmall, color = OrbitMoon)
+            TextButton({
+                runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", context.packageName, null))) }
+            }) { Text("Turn it on") }
+        }
     }
 }
 
